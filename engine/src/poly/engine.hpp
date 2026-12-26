@@ -525,6 +525,7 @@ struct PleTableStats {
     uint64_t reads = 0;
     uint64_t bytes = 0;
     double wait_ms = 0.0;
+    uint64_t mapped_bytes = 0;
 };
 
 struct HostKvCacheStats {
@@ -533,6 +534,7 @@ struct HostKvCacheStats {
     uint64_t missed = 0;
     uint64_t bypassed = 0;
     int selected_max = 0;
+    uint64_t host_bytes = 0;
 };
 
 struct VramBreakdown {
@@ -548,6 +550,7 @@ struct VramBreakdown {
     uint64_t screen = 0;
     uint64_t dev_allocs = 0;
     uint64_t subsys = 0;
+    uint64_t mtp_dense = 0;
 };
 
 struct RamBreakdown {
@@ -3681,6 +3684,7 @@ protected:
 
     uint8_t* dense_ = nullptr;   ///< the dense weights' arena
     size_t dense_bytes_ = 0, dense_at_ = 0;
+    size_t mtp_dense_bytes_ = 0;
     uint8_t* exp_ = nullptr;     ///< the routed experts' arena (or first slab ptr when exp_slabs_ is active)
     size_t exp_at_ = 0;
     std::vector<ExpSlab> exp_slabs_;        ///< chunked 512 MiB Dedicated VRAM slabs for O(delta) shrink/grow

@@ -999,32 +999,6 @@ function renderTierCol(label, bigHtml, total, parts, note) {
     (note ? `<div class="tier-list__note">${safe(note)}</div>` : "") + `</div>`;
 }
 
-function renderDiskTable(d) {
-  const collapse = $("mem-files-collapse"), wrap = $("mem-disk-table-wrap"), sum = $("mem-files-sum");
-  if (!wrap) return;
-  const items = Array.isArray(d.items) ? d.items : [];
-  const groups = Array.isArray(d.conv_cache_groups) ? d.conv_cache_groups : [];
-  const hasAny = items.length > 0 || groups.length > 0;
-  if (collapse) collapse.hidden = !hasAny;
-  if (!hasAny) { wrap.innerHTML = ""; return; }
-  const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
-  const total = Math.max(1, (d.total_bytes || 0) + (d.conv_cache_used_bytes || 0));
-  if (sum) sum.textContent = `${items.length + groups.length} entries · ${fmtBytes(total)}`;
-  const rows = items.map((it) => {
-    const pct = Math.min(100, (100 * (it.bytes || 0)) / total);
-    return `<tr><td><strong>${safe(it.label || it.key)}</strong></td><td class="muted small">${safe(it.name || "")}</td>` +
-      `<td class="num"><span class="disk-share"><span class="disk-share__bar" style="width:${pct.toFixed(1)}%"></span></span>${fmt(pct, 1)}%</td>` +
-      `<td class="num">${fmtBytes(it.bytes)}</td></tr>`;
-  });
-  for (const g of groups) {
-    const pct = Math.min(100, (100 * (g.bytes || 0)) / total);
-    rows.push(`<tr><td><strong>Conv cache</strong></td><td class="muted small">ID ${safe(g.binds)} · ${fmt(g.files)} file(s)${g.tokens ? ` · ${fmt(g.tokens)} tok` : ""}</td>` +
-      `<td class="num"><span class="disk-share"><span class="disk-share__bar" style="width:${pct.toFixed(1)}%"></span></span>${fmt(pct, 1)}%</td>` +
-      `<td class="num">${fmtBytes(g.bytes)}</td></tr>`);
-  }
-  wrap.innerHTML = `<table class="st-table"><thead><tr><th>Component</th><th>File / Group</th><th class="num" data-tip="Percentage of total listed disk usage (model files + conversation cache).">% of total</th><th class="num">Size</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
-}
-
 function renderProfile(p) {
   const card = $("profile-card");
   if (!card) return;
@@ -1188,14 +1162,26 @@ function renderMemoryBreakdown(mb) {
         const dmB = Math.max(0, v.dmtp_bytes || 0);
         const scB = Math.max(0, v.screen_bytes || 0);
         const dwB = Math.max(0, v.dense_weights_bytes || 0);
+        const mtpB = Math.max(0, v.mtp_dense_bytes || 0);
         const subB = Math.max(0, v.subsys_vram_bytes || 0);
-        const resB = Math.max(0, v.residual_vram_bytes || 0);
-        const usedSum = expB + kvB + vpB + stB + prB + wkB + crB + agB + dmB + scB + dwB + subB + resB;
+        const hasSplit = v.other_apps_vram_bytes != null && v.cuda_overhead_bytes != null;
+        const cudaB = hasSplit ? Math.max(0, v.cuda_overhead_bytes || 0) : 0;
+        const appsB = hasSplit ? Math.max(0, v.other_apps_vram_bytes || 0) : 0;
+        const resB = hasSplit ? 0 : Math.max(0, v.residual_vram_bytes || 0);
+        const usedSum = expB + kvB + vpB + stB + prB + wkB + crB + agB + dmB + scB + dwB + mtpB + subB + cudaB + appsB + resB;
         const freeB = Math.max(0, v.gpu_total_bytes - usedSum);
+        const vNotes = [];
+        if (v.vision_device === "gpu" && v.vision_mmproj_disk_bytes > 0) {
+          vNotes.push(v.vision_alive
+            ? `Vision (mmproj): active on GPU (${fmtB(v.vision_mmproj_disk_bytes)} file${v.vision_elastic_mib ? `, ${fmt(v.vision_elastic_mib)} MiB reserve` : ""}).`
+            : `Vision (mmproj): ${fmtB(v.vision_mmproj_disk_bytes)} standby → GPU VRAM${v.vision_elastic_mib ? ` (${fmt(v.vision_elastic_mib)} MiB elastic reserve on image)` : ""}.`);
+        }
+        vNote = vNotes.join(" ");
         vParts.push(
           {label: "Expert cache", val: expB, text: fmtB(expB), cls: "experts", tip: "MoE routed experts currently resident in VRAM for fast GPU execution."},
           {label: `KV cache${v.kv_quant ? ` (${v.kv_quant})` : ""}`, val: kvB, text: fmtB(kvB), cls: "kv", tip: "Mapped attention key/value cache VRAM across active slots (grows as context fills)."},
-          {label: "Dense & MTP weights", val: dwB, text: fmtB(dwB), cls: "dense", tip: "Engine-allocated dense layers, embeddings, lm_head, norms, MTP head, and scratch tensors (dev_alloc_bytes_)."},
+          {label: mtpB > 0 ? "Dense weights" : "Dense & MTP weights", val: dwB, text: fmtB(dwB), cls: "dense", tip: "Engine-allocated dense layers, embeddings, lm_head, norms, and runtime tensors (excluding MTP layers)."},
+          {label: "MTP draft weights", val: mtpB, text: fmtB(mtpB), cls: "mtp", tip: "Multi-Token Prediction (MTP) / embedded draft layer dense weights resident in VRAM."},
           {label: "Subsystem VRAM", val: subB, text: fmtB(subB), cls: "vpool", tip: "Extra subsystem allocations tracked by the engine (e.g., dedicated backend pools)."},
           {label: "VPool (dynamic)", val: vpB, text: fmtB(vpB), cls: "vpool", tip: "Virtual memory pool slack held for fast KV growth and expert resizing."},
           {label: "Stage ring buffer", val: stB, text: fmtB(stB), cls: "stage", tip: "Staging buffer for streaming CPU experts onto the GPU during decode/prefill."},
@@ -1205,9 +1191,18 @@ function renderMemoryBreakdown(mb) {
           {label: "CUDA agg buffer", val: agB, text: fmtB(agB), cls: "buffers", tip: "Temporary aggregation/deferred-save VMM buffer."},
           {label: "DMTP draft", val: dmB, text: fmtB(dmB), cls: "draft", tip: "Pre-allocated VRAM for speculative DMTP draft layers."},
           {label: "Draft screen", val: scB, text: fmtB(scB), cls: "draft", tip: "Pre-allocated VRAM for draft-head screening."},
-          {label: v.dev_alloc_bytes != null ? "CUDA / graphs / other" : "Weights & other", val: resB, text: fmtB(resB), cls: "other-vram", tip: v.dev_alloc_bytes != null ? "CUDA context, cuBLAS workspaces, CUDA graphs, and any non-engine GPU apps (desktop/browser)." : "Dense layers, embeddings, CUDA context, graphs, and non-engine GPU usage."},
-          {label: "Free", val: freeB, text: fmtB(freeB), cls: "free", tip: "Unallocated VRAM headroom.", sep: true},
         );
+        if (hasSplit) {
+          vParts.push(
+            {label: "CUDA / graphs / cuBLAS", val: cudaB, text: fmtB(cudaB), cls: "other-vram", tip: "PolyStrata's own CUDA context, cuBLAS workspaces, and captured CUDA graphs (per-PID VRAM minus tracked engine allocations)."},
+            {label: "Other apps", val: appsB, text: fmtB(appsB), cls: "apps", tip: "Dedicated VRAM held by other GPU processes (Windows Desktop/DWM, browsers, editors, etc.).", sep: true},
+          );
+        } else {
+          vParts.push(
+            {label: v.dev_alloc_bytes != null ? "CUDA / graphs / other" : "Weights & other", val: resB, text: fmtB(resB), cls: "other-vram", tip: v.dev_alloc_bytes != null ? "CUDA context, cuBLAS workspaces, CUDA graphs, and any non-engine GPU apps (desktop/browser)." : "Dense layers, embeddings, CUDA context, graphs, and non-engine GPU usage."},
+          );
+        }
+        vParts.push({label: "Free", val: freeB, text: fmtB(freeB), cls: "free", tip: "Unallocated VRAM headroom.", sep: !hasSplit});
       } else {
         const otherB = Math.max(0, v.other_vram_bytes != null ? v.other_vram_bytes : Math.max(0, (v.gpu_used_bytes || 0) - expB));
         const freeB = Math.max(0, v.gpu_total_bytes - expB - otherB);
@@ -1227,38 +1222,52 @@ function renderMemoryBreakdown(mb) {
       const ccB = Math.max(0, r.conversation_cache_bytes || 0);
       const sysB = Math.max(0, (r.system_used_bytes || 0) - engB - visB - ccB);
       const freeB = Math.max(0, r.system_total_bytes - (engB + visB + ccB + sysB));
-      const rNote = r.vision_alive
-        ? `Vision encoder active on ${(r.vision_device || "cpu").toUpperCase()}.`
-        : "Vision encoder idle (0 MB until an image arrives). OS cache/mapped PLE lives in OS standby RAM.";
+      const rNotes = [];
+      if (r.ple_mode === "mmap" && r.ram_ple_mapped_bytes > 0) {
+        rNotes.push(`PLE file (mmap): ${fmtB(r.ram_ple_mapped_bytes)} virtual file — touched pages sit in Engine RSS, untouched pages in OS standby.`);
+      } else if (r.ple_mode === "direct") {
+        rNotes.push("PLE table: direct NVMe reads (--ple-direct, minimal RAM).");
+      }
+      if (r.vision_alive) {
+        rNotes.push(`Vision encoder active on ${(r.vision_device || "cpu").toUpperCase()}.`);
+      } else if (r.vision_device === "cpu" && r.vision_mmproj_disk_bytes > 0) {
+        rNotes.push(`Vision (mmproj): ${fmtB(r.vision_mmproj_disk_bytes)} standby → RAM (CPU, loads on first image).`);
+      } else if (r.vision_device !== "gpu") {
+        rNotes.push("Vision encoder idle (0 MB until an image arrives).");
+      }
+      const rNote = rNotes.join(" ");
       const rParts = [];
       if (r.exact_engine_ram && engB > 0) {
         const reB = Math.max(0, r.ram_experts_bytes || 0);
         const rpB = Math.max(0, r.ram_pinned_bytes || 0);
         const rlB = Math.max(0, r.ram_cold_lut_bytes || 0);
         const rrB = Math.max(0, r.ram_row_ring_bytes || 0);
-        const hostLabel = (r.ple_mode === "direct" || r.ple_mode === "mmap") ? `Host KV & PLE (${r.ple_mode})` : "Host KV & buffers";
+        const rhkB = Math.max(0, r.ram_host_kv_bytes || 0);
+        const hostLabel = (r.ple_mode === "direct" || r.ple_mode === "mmap") ? `Buffers & PLE pages (${r.ple_mode})` : "Engine buffers & host copies";
         if (r.ram_mirror_covers_experts && rpB > 0) {
           // mirror_blocks_ already holds offloaded experts (+ spare slots); file-mapped pages were dropped.
-          const known = rpB + rlB + rrB;
+          const known = rpB + rlB + rrB + rhkB;
           const otherEng = Math.max(0, engB - known);
           const mirrorTip = reB > 0
             ? `Page-locked host RAM holding the offloaded experts (${fmtB(reB)}) plus spare swap slots for fast DMA transfers to VRAM.`
             : "Page-locked host mirror used for fast DMA transfers to VRAM.";
           rParts.push(
             {label: "Pinned expert mirror", val: Math.min(engB, rpB), text: fmtB(rpB), cls: "engine-ram", tip: mirrorTip},
+            {label: "Host KV cache", val: Math.min(engB, rhkB), text: fmtB(rhkB), cls: "host-kv", tip: "CPU-side chunked KV block cache (--kv-block-cache) mirroring overflow context rows."},
             {label: "Cold LUT table", val: rlB, text: fmtB(rlB), cls: "vpool", tip: "Host lookup table weights for cold experts (--cold-lut)."},
             {label: "Pinned row ring", val: rrB, text: fmtB(rrB), cls: "stage", tip: "Pinned staging ring for asynchronous row/expert transfers."},
-            {label: hostLabel, val: otherEng, text: fmtB(otherEng), cls: "buffers", tip: "Remaining Engine RSS: host KV block cache, runtime buffers, dense copies, and resident pages."},
+            {label: hostLabel, val: otherEng, text: fmtB(otherEng), cls: "buffers", tip: "Remaining Engine RSS: runtime buffers, dense host copies, and resident mmapped PLE pages."},
           );
         } else {
           const effExperts = Math.min(engB, reB);
-          const known = effExperts + rlB + rrB;
+          const known = effExperts + rlB + rrB + rhkB;
           const otherEng = Math.max(0, engB - known);
           rParts.push(
             {label: "Offloaded experts", val: effExperts, text: fmtB(reB), cls: "engine-ram", tip: "MoE routed experts outside VRAM served by CPU threads from host RAM / mmap."},
+            {label: "Host KV cache", val: Math.min(engB, rhkB), text: fmtB(rhkB), cls: "host-kv", tip: "CPU-side chunked KV block cache (--kv-block-cache) mirroring overflow context rows."},
             {label: "Cold LUT table", val: rlB, text: fmtB(rlB), cls: "vpool", tip: "Host lookup table weights for cold experts (--cold-lut)."},
             {label: "Pinned row ring", val: rrB, text: fmtB(rrB), cls: "stage", tip: "Pinned staging ring for asynchronous row/expert transfers."},
-            {label: hostLabel, val: otherEng, text: fmtB(otherEng), cls: "buffers", tip: "Remaining Engine RSS: host KV block cache, runtime buffers, dense copies, and resident pages."},
+            {label: hostLabel, val: otherEng, text: fmtB(otherEng), cls: "buffers", tip: "Remaining Engine RSS: runtime buffers, dense host copies, and resident mmapped PLE pages."},
           );
         }
       } else {
@@ -1273,7 +1282,7 @@ function renderMemoryBreakdown(mb) {
       );
       cols.push(renderTierCol("System RAM", `${gb(r.system_used_bytes || 0)}<small>/ ${gb(r.system_total_bytes, 0)} GB</small>`, r.system_total_bytes, rParts, rNote));
     }
-    // 3. NVMe Disk — matches the Disk files & cache breakdown table totals exactly
+    // 3. NVMe Disk — single source of truth (duplicate bottom table removed)
     const diskItems = Array.isArray(d.items) ? d.items : [];
     const convUsed = Math.max(0, d.conv_cache_used_bytes || 0);
     const diskQuota = Math.max(0, d.conv_cache_quota_bytes || 0);
@@ -1289,15 +1298,18 @@ function renderMemoryBreakdown(mb) {
         expert_profile: "Saved expert frequency ranking profile.",
         shared_prefix: "Persisted shared prefix cache directory.",
       };
-      const dParts = diskItems.filter((it) => it.bytes >= 1048576).map((it) => ({
+      const dParts = diskItems.filter((it) => it.bytes > 0).map((it) => ({
         label: it.label || it.key,
         val: it.bytes,
         text: fmtB(it.bytes),
         cls: clsMap[it.key] || "sys",
-        tip: tipMap[it.key] || it.name || "",
+        tip: `${tipMap[it.key] || ""}${it.name ? ` (${it.name})` : ""}`.trim(),
       }));
       if (convUsed > 0) {
-        dParts.push({label: "Conv cache (used)", val: convUsed, text: fmtB(convUsed), cls: "conv", tip: `Saved conversation states on disk (${fmt(d.conv_cache_files || 0)} file${d.conv_cache_files === 1 ? "" : "s"}${diskQuota ? ` of ${fmtB(diskQuota)} quota` : ""}).`, sep: true});
+        const gInfo = Array.isArray(d.conv_cache_groups) && d.conv_cache_groups[0]
+          ? ` · ${fmt(d.conv_cache_groups[0].tokens || 0)} tok`
+          : "";
+        dParts.push({label: "Conv cache (used)", val: convUsed, text: fmtB(convUsed), cls: "conv", tip: `Saved conversation states on disk (${fmt(d.conv_cache_files || 0)} file${d.conv_cache_files === 1 ? "" : "s"}${gInfo}${diskQuota ? ` of ${fmtB(diskQuota)} quota` : ""}).`, sep: true});
       }
       const dNote = diskQuota > 0 ? `Conv disk cache: ${fmtB(convUsed)} / ${fmtB(diskQuota)} quota (${fmt(d.conv_cache_files || 0)} file${d.conv_cache_files === 1 ? "" : "s"}).` : "";
       cols.push(renderTierCol("NVMe Disk", `${fmtB(diskTotal).replace(/ (GB|MB|KB|B)$/, "<small>$1</small>")}`, diskTotal, dParts, dNote));
@@ -1322,7 +1334,6 @@ function renderMemoryBreakdown(mb) {
     }
   }
 
-  if (typeof renderDiskTable === "function") renderDiskTable(d);
   if (typeof renderProfile === "function") renderProfile(mb.profile);
 }
 

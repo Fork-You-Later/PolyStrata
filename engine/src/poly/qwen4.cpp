@@ -1204,13 +1204,20 @@ Qwen4::~Qwen4() {
 PleTableStats Qwen4::ple_table_stats() const {
     if (ple_reader_ && ple_reader_->is_open()) {
         const auto s = ple_reader_->snapshot();
-        return {true, s.requests, s.cache_hits, s.reads, s.bytes, s.wait_us / 1000.0};
+        return {true, s.requests, s.cache_hits, s.reads, s.bytes, s.wait_us / 1000.0, 0};
     }
-    return Engine::ple_table_stats();
+    PleTableStats out = Engine::ple_table_stats();
+    if (!ple_direct_ && has_ple_ && runs(ple_layer_)) {
+        out.mapped_bytes += (uint64_t) ple_table_bytes_;
+    }
+    return out;
 }
 
 HostKvCacheStats Qwen4::host_kv_cache_stats(bool allow_sync) {
     HostKvCacheStats out = Engine::host_kv_cache_stats(allow_sync);
+    if (hk_mirror_.initialized()) {
+        out.host_bytes += (uint64_t) hk_mirror_.live_bytes();
+    }
 #if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL)
     if (allow_sync && hk_scratch_.counters != nullptr) {
         try {

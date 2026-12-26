@@ -376,12 +376,45 @@ console.log(JSON.stringify({{ tiers: els["mem-tiers"].innerHTML, exp: els["mem-e
         self.assertIn("prompt_tokens", csv_text)
         self.assertIn("r1", csv_text)
 
+    def test_build_breakdown_mtp_host_kv_ple_and_apps_vram(self):
+        orig_rss = memory_breakdown.process_rss_bytes
+        orig_vram = memory_breakdown.engine_process_vram_bytes
+        memory_breakdown.process_rss_bytes = lambda _p: 8 * GIB
+        memory_breakdown.engine_process_vram_bytes = lambda _pid: 10 * GIB
+        try:
+            bd = memory_breakdown.build_breakdown(
+                engine_info={
+                    "mem_experts_bytes": 7 * GIB,
+                    "mem_kv_bytes": 64 * MIB,
+                    "mem_stage_bytes": 128 * MIB,
+                    "mem_dev_alloc_bytes": 2 * GIB + 512 * MIB,
+                    "mem_mtp_dense_bytes": 512 * MIB,
+                    "mem_ram_experts_bytes": 4 * GIB,
+                    "mem_ram_pinned_bytes": 5 * GIB,
+                    "mem_ram_row_ring_bytes": 64 * MIB,
+                    "mem_ram_host_kv_bytes": 256 * MIB,
+                    "mem_ram_ple_mapped_bytes": 10 * GIB,
+                },
+                hardware={"gpu_mem_used": 11 * GIB + 512 * MIB, "gpu_mem_total": 12 * GIB, "ram_used": 20 * GIB, "ram_total": 48 * GIB},
+                engine_obj=type("E", (), {"proc": type("P", (), {"pid": 1234})(), "log_path": None})(),
+            )
+            self.assertEqual(bd["vram"]["mtp_dense_bytes"], 512 * MIB)
+            self.assertEqual(bd["vram"]["dense_weights_bytes"], 2 * GIB)
+            self.assertEqual(bd["vram"]["other_apps_vram_bytes"], GIB + 512 * MIB)
+            self.assertEqual(bd["vram"]["cuda_overhead_bytes"], 10 * GIB - (7 * GIB + 64 * MIB + 128 * MIB + 2 * GIB + 512 * MIB))
+            self.assertEqual(bd["ram"]["ram_host_kv_bytes"], 256 * MIB)
+            self.assertEqual(bd["ram"]["ram_ple_mapped_bytes"], 10 * GIB)
+            # Host KV is subtracted from ram_other_engine_bytes so it is not double-counted
+            self.assertEqual(bd["ram"]["ram_other_engine_bytes"], 8 * GIB - (5 * GIB + 64 * MIB + 256 * MIB))
+        finally:
+            memory_breakdown.process_rss_bytes = orig_rss
+            memory_breakdown.engine_process_vram_bytes = orig_vram
+
     @unittest.skipIf(NODE is None, "node not installed")
-    def test_ui_phase4_disk_table_profile_and_whisker(self):
+    def test_ui_phase4_profile_and_whisker(self):
         app_js = (WEB / "app.js").read_text(encoding="utf-8")
         src = "\n".join([
             function_source(app_js, "fmtBytes"),
-            function_source(app_js, "renderDiskTable"),
             function_source(app_js, "renderProfile"),
             function_source(app_js, "parsePromHistogram"),
             function_source(app_js, "renderWhiskerChart"),
@@ -394,13 +427,10 @@ const gb = (b, d = 1) => (b / 1073741824).toFixed(d);
 let lastPromText = 'vllm:time_to_first_token_seconds_bucket{{le="0.5"}} 5\\nvllm:time_to_first_token_seconds_bucket{{le="1.0"}} 10\\nvllm:time_to_first_token_seconds_sum 4.0\\nvllm:time_to_first_token_seconds_count 10';
 let lastItl = {{ count: 20, p50_ms: 12.5, p95_ms: 18.0, p99_ms: 25.0, max_ms: 30.0 }};
 {src}
-const disk = {{ items: [{{ key: "model", label: "Model", name: "m.gguf", bytes: 15 * 1073741824 }}], total_bytes: 15 * 1073741824, conv_cache_quota_bytes: 4 * 1073741824, conv_cache_used_bytes: 1073741824, conv_cache_groups: [{{ binds: "abc", files: 2, bytes: 1073741824, tokens: 4000 }}] }};
 const profile = {{ display_name: "Swift Fast", kv_format: "nvfp4", ple_mode: "mmap", batch: 1, env_flags: [{{ name: "STRATA_TEST", value: "1" }}] }};
-renderDiskTable(disk);
 renderProfile(profile);
 renderWhiskerChart();
 console.log(JSON.stringify({{
-  disk: els["mem-disk-table-wrap"].innerHTML,
   prof: els["profile-table-wrap"].innerHTML,
   chips: els["profile-chips"].innerHTML,
   kpis: els["ops-kpis"].innerHTML,
@@ -409,7 +439,6 @@ console.log(JSON.stringify({{
 """
         out = subprocess.check_output([NODE, "-e", script], text=True)
         data = json.loads(out)
-        self.assertIn("ID abc", data["disk"])
         self.assertIn("STRATA_TEST", data["prof"])
         self.assertIn("nvfp4", data["chips"])
         self.assertIn("ITL p50", data["kpis"])

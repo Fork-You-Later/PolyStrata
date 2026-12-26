@@ -11,12 +11,15 @@ import io
 import os
 import re
 import struct
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
 
 MIB = 1024 * 1024
 DISK_CACHE_TTL_S = 30.0
+PROC_VRAM_TTL_S = 5.0
 ITL_RING_MAX = 4096
 
 
@@ -86,6 +89,55 @@ _log_cache_lock = threading.Lock()
 _log_cache: dict[tuple[str, int], tuple[float, dict]] = {}
 _conv_dir_cache_lock = threading.Lock()
 _conv_dir_cache: dict[str, tuple[float, dict]] = {}
+_proc_vram_lock = threading.Lock()
+_proc_vram_cache: dict[int, tuple[float, int | None]] = {}
+
+
+def engine_process_vram_bytes(pid: int | None, *, now: float | None = None) -> int | None:
+    """Best-effort dedicated GPU VRAM bytes used by a single engine PID (cached 5s, never raises)."""
+    if not isinstance(pid, int) or pid <= 0:
+        return None
+    ts = time.monotonic() if now is None else now
+    with _proc_vram_lock:
+        cached = _proc_vram_cache.get(pid)
+        if cached is not None and (ts - cached[0]) < PROC_VRAM_TTL_S:
+            return cached[1]
+
+    val: int | None = None
+    try:
+        if sys.platform == "win32":
+            # WDDM reports N/A in nvidia-smi --query-compute-apps; use Windows GPU Process Memory counter.
+            cmd = [
+                "powershell", "-NoProfile", "-NonInteractive", "-Command",
+                f"(Get-Counter '\\GPU Process Memory(pid_{pid}_*)\\Dedicated Usage' -ErrorAction SilentlyContinue"
+                f").CounterSamples | Measure-Object -Property CookedValue -Sum | Select-Object -ExpandProperty Sum",
+            ]
+            out = subprocess.check_output(cmd, timeout=2.5, stderr=subprocess.DEVNULL, text=True).strip()
+            if out:
+                n = int(round(float(out)))
+                if n >= 0:
+                    val = n
+        else:
+            cmd = ["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"]
+            out = subprocess.check_output(cmd, timeout=1.5, stderr=subprocess.DEVNULL, text=True)
+            total_mib = 0
+            found = False
+            for line in out.splitlines():
+                parts = [x.strip() for x in line.split(",")]
+                if len(parts) >= 2 and parts[0].isdigit() and int(parts[0]) == pid:
+                    if parts[1].isdigit():
+                        total_mib += int(parts[1])
+                        found = True
+            if found:
+                val = total_mib * MIB
+    except Exception:
+        val = None
+
+    with _proc_vram_lock:
+        if len(_proc_vram_cache) > 8:
+            _proc_vram_cache.clear()
+        _proc_vram_cache[pid] = (ts, val)
+    return val
 
 _EXPERTS_RE = re.compile(r"(\d+)\s+of\s+(\d+)\s+routed experts in VRAM(?:.*?,\s*(\d+)\s+CPU threads)?")
 _CONV_DISK_RE = re.compile(r"conversation disk cache:\s*ready\s*\(([^,]+),\s*quota=(\d+)\s*MiB.*?indexed=(\d+)\)")
@@ -513,6 +565,7 @@ def build_breakdown(*, engine_info: dict | None, hardware: dict | None,
     screen_bytes = _mem_bytes("mem_screen_bytes", "mem_screen_mib")
     dev_alloc_bytes = _safe_int(eng.get("mem_dev_alloc_bytes"))
     subsys_vram_bytes = _safe_int(eng.get("mem_subsys_vram_bytes"))
+    mtp_dense_bytes = _safe_int(eng.get("mem_mtp_dense_bytes"))
 
     scratch_buffers_bytes = None
     buf_parts = [x for x in (stage_bytes, carry_bytes, prompt_buf_bytes, work_buf_bytes, cuda_agg_bytes) if x is not None]
@@ -524,26 +577,38 @@ def build_breakdown(*, engine_info: dict | None, hardware: dict | None,
     if draft_parts:
         draft_bytes = sum(draft_parts)
 
-    # dev_allocs includes dmtp/screen when allocated through dmalloc(); expose net dense/MTP weights cleanly.
+    # dev_allocs includes dmtp/screen when allocated through dmalloc() and mtp_dense_bytes inside dense_.
     dense_weights_bytes = None
     if dev_alloc_bytes is not None:
-        dense_weights_bytes = max(0, dev_alloc_bytes - (dmtp_bytes or 0) - (screen_bytes or 0))
+        dense_weights_bytes = max(0, dev_alloc_bytes - (dmtp_bytes or 0) - (screen_bytes or 0) - (mtp_dense_bytes or 0))
+
+    engine_pid = getattr(getattr(engine_obj, "proc", None), "pid", None) if engine_obj is not None else None
+    engine_nvml_vram_bytes = engine_process_vram_bytes(engine_pid) if isinstance(engine_pid, int) else None
 
     vram_ref = eng_vram_bytes if (eng_vram_bytes is not None and eng_vram_bytes > 0) else gpu_used
     other_vram_bytes = None
     if vram_ref is not None and exp_cache_bytes is not None:
         other_vram_bytes = max(0, vram_ref - exp_cache_bytes)
+    accounted_engine_vram = (
+        (exp_cache_bytes or 0)
+        + (kv_mapped_bytes or 0)
+        + (vpool_bytes or 0)
+        + (scratch_buffers_bytes or 0)
+        + (draft_bytes or 0)
+        + (dense_weights_bytes or 0)
+        + (mtp_dense_bytes or 0)
+        + (subsys_vram_bytes or 0)
+    )
     residual_vram_bytes = None
     if other_vram_bytes is not None and (kv_mapped_bytes is not None or scratch_buffers_bytes is not None or draft_bytes is not None):
-        accounted = (
-            (kv_mapped_bytes or 0)
-            + (vpool_bytes or 0)
-            + (scratch_buffers_bytes or 0)
-            + (draft_bytes or 0)
-            + (dense_weights_bytes or 0)
-            + (subsys_vram_bytes or 0)
-        )
-        residual_vram_bytes = max(0, other_vram_bytes - accounted)
+        accounted_non_exp = accounted_engine_vram - (exp_cache_bytes or 0)
+        residual_vram_bytes = max(0, other_vram_bytes - accounted_non_exp)
+
+    other_apps_vram_bytes = None
+    cuda_overhead_bytes = None
+    if engine_nvml_vram_bytes is not None and gpu_used is not None and (kv_mapped_bytes is not None or dense_weights_bytes is not None):
+        other_apps_vram_bytes = max(0, gpu_used - engine_nvml_vram_bytes)
+        cuda_overhead_bytes = max(0, engine_nvml_vram_bytes - accounted_engine_vram)
 
     vision_alive = False
     vision_device = None
@@ -574,14 +639,26 @@ def build_breakdown(*, engine_info: dict | None, hardware: dict | None,
     ram_cold_lut_bytes = _safe_int(eng.get("mem_ram_cold_lut_bytes"))
     ram_row_ring_bytes = _safe_int(eng.get("mem_ram_row_ring_bytes"))
     ram_pool_bytes = _safe_int(eng.get("mem_ram_pool_bytes"))
+    ram_host_kv_bytes = _safe_int(eng.get("mem_ram_host_kv_bytes"))
+    ram_ple_mapped_bytes = _safe_int(eng.get("mem_ram_ple_mapped_bytes"))
     exact_ram = any(x is not None for x in (ram_experts_bytes, ram_pinned_bytes, ram_cold_lut_bytes, ram_row_ring_bytes))
     ram_mirror_covers_experts = bool(ram_pinned_bytes and ram_pinned_bytes > 0)
     ram_other_engine_bytes = None
     if engine_rss is not None and exact_ram:
         if ram_mirror_covers_experts:
-            known_in_rss = (ram_pinned_bytes or 0) + (ram_cold_lut_bytes or 0) + (ram_row_ring_bytes or 0)
+            known_in_rss = (
+                (ram_pinned_bytes or 0)
+                + (ram_cold_lut_bytes or 0)
+                + (ram_row_ring_bytes or 0)
+                + (ram_host_kv_bytes or 0)
+            )
         else:
-            known_in_rss = min(engine_rss, ram_experts_bytes or 0) + (ram_cold_lut_bytes or 0) + (ram_row_ring_bytes or 0)
+            known_in_rss = (
+                min(engine_rss, ram_experts_bytes or 0)
+                + (ram_cold_lut_bytes or 0)
+                + (ram_row_ring_bytes or 0)
+                + (ram_host_kv_bytes or 0)
+            )
         ram_other_engine_bytes = max(0, engine_rss - known_in_rss)
 
     cc_bytes = _safe_int(cc.get("bytes")) if cc.get("enabled") else None
@@ -624,15 +701,28 @@ def build_breakdown(*, engine_info: dict | None, hardware: dict | None,
     else:
         ple_mode = prof.get("ple_mode") if prof else None
 
+    vision_mmproj_disk_bytes = None
+    ple_disk_bytes = None
+    for it in disk.get("items", []):
+        if it.get("key") == "mmproj" and vision_mmproj_disk_bytes is None:
+            vision_mmproj_disk_bytes = _safe_int(it.get("bytes"))
+        elif it.get("key") == "ple" and ple_disk_bytes is None:
+            ple_disk_bytes = _safe_int(it.get("bytes"))
+    if ram_ple_mapped_bytes is None and ple_mode == "mmap" and ple_disk_bytes:
+        ram_ple_mapped_bytes = ple_disk_bytes
+
     return {
         "vram": {
             "gpu_used_bytes": gpu_used,
             "gpu_total_bytes": gpu_total,
             "engine_vram_used_bytes": eng_vram_bytes,
+            "engine_nvml_vram_bytes": engine_nvml_vram_bytes,
             "expert_cache_bytes": exp_cache_bytes,
             "expert_slots": _safe_int(eng.get("expert_slots")),
             "vram_free_bytes": vram_free_bytes,
             "other_vram_bytes": other_vram_bytes,
+            "other_apps_vram_bytes": other_apps_vram_bytes,
+            "cuda_overhead_bytes": cuda_overhead_bytes,
             "kv_mapped_bytes": kv_mapped_bytes,
             "vpool_bytes": vpool_bytes,
             "stage_bytes": stage_bytes,
@@ -646,12 +736,17 @@ def build_breakdown(*, engine_info: dict | None, hardware: dict | None,
             "draft_bytes": draft_bytes,
             "dev_alloc_bytes": dev_alloc_bytes,
             "dense_weights_bytes": dense_weights_bytes,
+            "mtp_dense_bytes": mtp_dense_bytes,
             "subsys_vram_bytes": subsys_vram_bytes,
             "residual_vram_bytes": residual_vram_bytes,
             "exact_engine_breakdown": kv_mapped_bytes is not None,
             "kv_quant": kv_quant,
             "kv_resident_tokens": _safe_int(eng.get("kv_resident")),
             "max_context": _safe_int(eng.get("max_context")),
+            "vision_device": vision_device,
+            "vision_alive": vision_alive,
+            "vision_elastic_mib": vision_elastic_mib,
+            "vision_mmproj_disk_bytes": vision_mmproj_disk_bytes,
         },
         "ram": {
             "system_used_bytes": _safe_int(hw.get("ram_used")),
@@ -662,6 +757,8 @@ def build_breakdown(*, engine_info: dict | None, hardware: dict | None,
             "ram_cold_lut_bytes": ram_cold_lut_bytes,
             "ram_row_ring_bytes": ram_row_ring_bytes,
             "ram_pool_bytes": ram_pool_bytes,
+            "ram_host_kv_bytes": ram_host_kv_bytes,
+            "ram_ple_mapped_bytes": ram_ple_mapped_bytes,
             "ram_other_engine_bytes": ram_other_engine_bytes,
             "ram_mirror_covers_experts": ram_mirror_covers_experts,
             "exact_engine_ram": exact_ram,
@@ -669,6 +766,7 @@ def build_breakdown(*, engine_info: dict | None, hardware: dict | None,
             "vision_device": vision_device,
             "vision_elastic_mib": vision_elastic_mib,
             "vision_alive": vision_alive,
+            "vision_mmproj_disk_bytes": vision_mmproj_disk_bytes,
             "conversation_cache_bytes": cc_bytes,
             "conversation_cache_budget_bytes": cc_budget_mib * MIB if cc_budget_mib is not None else None,
             "ple_mode": ple_mode,

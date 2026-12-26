@@ -4810,20 +4810,25 @@ int serve(Session& ss) {
         std::printf(" mem_experts_bytes=%llu mem_kv_bytes=%llu mem_vpool_bytes=%llu"
                     " mem_stage_bytes=%llu mem_carry_bytes=%llu mem_prompt_bytes=%llu"
                     " mem_work_bytes=%llu mem_agg_bytes=%llu mem_dmtp_bytes=%llu mem_screen_bytes=%llu"
-                    " mem_dev_alloc_bytes=%llu mem_subsys_vram_bytes=%llu",
+                    " mem_dev_alloc_bytes=%llu mem_subsys_vram_bytes=%llu mem_mtp_dense_bytes=%llu",
                     (unsigned long long) vb.experts, (unsigned long long) vb.kv,
                     (unsigned long long) vb.vpool, (unsigned long long) vb.stage,
                     (unsigned long long) vb.carry, (unsigned long long) vb.prompt,
                     (unsigned long long) vb.work, (unsigned long long) vb.agg,
                     (unsigned long long) vb.dmtp, (unsigned long long) vb.screen,
-                    (unsigned long long) vb.dev_allocs, (unsigned long long) vb.subsys);
+                    (unsigned long long) vb.dev_allocs, (unsigned long long) vb.subsys,
+                    (unsigned long long) vb.mtp_dense);
         const strata::poly::RamBreakdown rb = engine.ram_breakdown();
+        const strata::poly::HostKvCacheStats hk_s = engine.host_kv_cache_stats(false);
+        const strata::poly::PleTableStats ple_s = engine.ple_table_stats();
         std::printf(" mem_ram_experts_bytes=%llu mem_ram_pinned_bytes=%llu"
                     " mem_ram_cold_lut_bytes=%llu mem_ram_row_ring_bytes=%llu"
-                    " mem_ram_pool_bytes=%llu",
+                    " mem_ram_pool_bytes=%llu mem_ram_host_kv_bytes=%llu"
+                    " mem_ram_ple_mapped_bytes=%llu",
                     (unsigned long long) rb.experts_outside, (unsigned long long) rb.pinned_mirror,
                     (unsigned long long) rb.cold_lut, (unsigned long long) rb.row_ring,
-                    (unsigned long long) rb.pool_budget);
+                    (unsigned long long) rb.pool_budget, (unsigned long long) hk_s.host_bytes,
+                    (unsigned long long) ple_s.mapped_bytes);
     }
     std::printf("\n");
     std::printf("READY %d stop\n", engine.max_context());

@@ -12953,6 +12953,7 @@ VramBreakdown Engine::vram_breakdown() const {
         out.screen += (uint64_t) e->pre_alloc_screen_bytes_;
         out.dev_allocs += e->dev_alloc_bytes_;
         out.subsys += e->subsystem_vram_bytes();
+        out.mtp_dense += (uint64_t) e->mtp_dense_bytes_;
     }
     return out;
 }
@@ -19981,8 +19982,14 @@ void Engine::load(const Options& o) {
         }
 #endif
         begin_pass();
-        for (int il = 0; il < n_all; ++il)
-            if (runs(il)) load_layer(il);
+        if (pass == 0) mtp_dense_bytes_ = 0;
+        for (int il = 0; il < n_all; ++il) {
+            if (!runs(il)) continue;
+            const size_t before = dense_at_;
+            load_layer(il);
+            if (pass == 0 && il >= n_layer_ && dense_at_ > before)
+                mtp_dense_bytes_ += dense_at_ - before;
+        }
         if (hi_ == n_layer_) {
             if (has_output_norm()) {
                 const TensorInfo* norm = gg_->find("output_norm.weight");
@@ -19996,7 +20003,12 @@ void Engine::load(const Options& o) {
             output_ = upload(head ? head : gg_->find("token_embd.weight"), "output.weight", n_embd_, n_vocab_,
                              head_want());
         }
-        if (draft_) load_drafter();
+        if (draft_) {
+            const size_t before = dense_at_;
+            load_drafter();
+            if (pass == 0 && dense_at_ > before)
+                mtp_dense_bytes_ += dense_at_ - before;
+        }
         if (pass == 0) {
             dense_bytes_ = dense_at_;
             dense_ = (uint8_t*) dmalloc(dense_bytes_ + 256, "the dense weights");
