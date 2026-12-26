@@ -1215,24 +1215,44 @@ function renderMemoryBreakdown(mb) {
       }
       cols.push(renderTierCol("GPU VRAM", `${gb(v.gpu_used_bytes || 0)}<small>/ ${gb(v.gpu_total_bytes, 0)} GB</small>`, v.gpu_total_bytes, vParts, vNote));
     }
-    // 2. System RAM
+    // 2. System RAM — fine-grained Engine RSS split when strata-poly reports mem_ram_*_bytes
     if (r.system_total_bytes > 0) {
       const engB = Math.max(0, r.engine_rss_bytes || 0);
       const visB = Math.max(0, r.vision_rss_bytes || 0);
       const ccB = Math.max(0, r.conversation_cache_bytes || 0);
       const sysB = Math.max(0, (r.system_used_bytes || 0) - engB - visB - ccB);
       const freeB = Math.max(0, r.system_total_bytes - (engB + visB + ccB + sysB));
-      const engLbl = r.ple_mode ? `Engine RSS (PLE ${r.ple_mode})` : "Engine RSS";
       const rNote = r.vision_alive
         ? `Vision encoder active on ${(r.vision_device || "cpu").toUpperCase()}.`
         : "Vision encoder idle (0 MB until an image arrives). OS cache/mapped PLE lives in OS standby RAM.";
-      cols.push(renderTierCol("System RAM", `${gb(r.system_used_bytes || 0)}<small>/ ${gb(r.system_total_bytes, 0)} GB</small>`, r.system_total_bytes, [
-        {label: engLbl, val: engB, text: fmtB(engB), cls: "engine-ram", tip: "Resident host memory of strata-poly (offloaded experts, KV block cache, pinned buffers)."},
+      const rParts = [];
+      if (r.exact_engine_ram && engB > 0) {
+        const reB = Math.max(0, r.ram_experts_bytes || 0);
+        const rpB = Math.max(0, r.ram_pinned_bytes || 0);
+        const rlB = Math.max(0, r.ram_cold_lut_bytes || 0);
+        const rrB = Math.max(0, r.ram_row_ring_bytes || 0);
+        const known = reB + rpB + rlB + rrB;
+        // Scale display segments inside Engine RSS if offloaded experts are partly mmapped/paged out.
+        const scale = known > engB && known > 0 ? engB / known : 1;
+        const otherEng = Math.max(0, engB - known * scale);
+        rParts.push(
+          {label: "Offloaded experts", val: reB * scale, text: fmtB(reB), cls: "engine-ram", tip: "MoE routed experts outside VRAM served by CPU threads from host RAM / mmap."},
+          {label: "Pinned mirror", val: rpB * scale, text: fmtB(rpB), cls: "kv", tip: "Page-locked host mirror used for fast DMA transfers to VRAM."},
+          {label: "Cold LUT table", val: rlB * scale, text: fmtB(rlB), cls: "vpool", tip: "Host lookup table weights for cold experts (--cold-lut)."},
+          {label: "Pinned row ring", val: rrB * scale, text: fmtB(rrB), cls: "stage", tip: "Pinned staging ring for asynchronous row/expert transfers."},
+          {label: r.ple_mode ? `Engine other / PLE (${r.ple_mode})` : "Engine other / KV host", val: otherEng, text: fmtB(otherEng), cls: "buffers", tip: "Host KV block cache, runtime buffers, dense copies, and mapped PLE pages in Engine RSS."},
+        );
+      } else {
+        const engLbl = r.ple_mode ? `Engine RSS (PLE ${r.ple_mode})` : "Engine RSS";
+        rParts.push({label: engLbl, val: engB, text: fmtB(engB), cls: "engine-ram", tip: "Resident host memory of strata-poly (offloaded experts, KV block cache, pinned buffers)."});
+      }
+      rParts.push(
         {label: "Vision encoder", val: visB, text: fmtB(visB), cls: "vision", tip: "Resident RAM used by the separate strata-vision (mmproj) process."},
         {label: "Conv cache (RAM)", val: ccB, text: fmtB(ccB), cls: "conv", tip: "RAM held by parked conversation states (--conversation-cache-mib)."},
         {label: "OS & other apps", val: sysB, text: fmtB(sysB), cls: "sys", tip: "Windows/OS, browsers, and other running processes (plus mmapped file standby when active)."},
         {label: "Free", val: freeB, text: fmtB(freeB), cls: "free", tip: "Unallocated physical RAM.", sep: true},
-      ], rNote));
+      );
+      cols.push(renderTierCol("System RAM", `${gb(r.system_used_bytes || 0)}<small>/ ${gb(r.system_total_bytes, 0)} GB</small>`, r.system_total_bytes, rParts, rNote));
     }
     // 3. NVMe Disk
     const diskItems = Array.isArray(d.items) ? d.items : [];

@@ -301,6 +301,27 @@ console.log(JSON.stringify({{ tiers: els["mem-tiers"].innerHTML, exp: els["mem-e
         self.assertEqual(bd["experts"]["offloaded"], 10496 - 6680)
         self.assertGreater(v["residual_vram_bytes"], 0)
 
+    def test_build_breakdown_exact_engine_ram_fields(self):
+        fake_engine = SimpleNamespace(proc=SimpleNamespace(pid=333))
+        with mock.patch.object(memory_breakdown, "process_rss_bytes", return_value=10 * GIB):
+            bd = memory_breakdown.build_breakdown(
+                engine_info={
+                    "mem_ram_experts_bytes": 6 * GIB,
+                    "mem_ram_pinned_bytes": 1 * GIB,
+                    "mem_ram_cold_lut_bytes": 0,
+                    "mem_ram_row_ring_bytes": 256 * MIB,
+                    "mem_ram_pool_bytes": 4 * GIB,
+                },
+                hardware={"ram_used": 20 * GIB, "ram_total": 48 * GIB},
+                engine_obj=fake_engine,
+            )
+        r = bd["ram"]
+        self.assertTrue(r["exact_engine_ram"])
+        self.assertEqual(r["ram_experts_bytes"], 6 * GIB)
+        self.assertEqual(r["ram_pinned_bytes"], 1 * GIB)
+        self.assertEqual(r["ram_row_ring_bytes"], 256 * MIB)
+        self.assertEqual(r["ram_other_engine_bytes"], 10 * GIB - 7 * GIB - 256 * MIB)
+
     def test_itl_ring_and_csv_export(self):
         ring = memory_breakdown.ItlRing(maxlen=100)
         self.assertEqual(ring.snapshot()["count"], 0)

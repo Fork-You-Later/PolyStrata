@@ -536,6 +536,19 @@ def build_breakdown(*, engine_info: dict | None, hardware: dict | None,
 
     engine_rss = process_rss_bytes(getattr(engine_obj, "proc", None)) if engine_obj is not None else None
 
+    # Exact engine-reported host RAM allocations (mem_ram_*_bytes; None on older engines)
+    ram_experts_bytes = _safe_int(eng.get("mem_ram_experts_bytes"))
+    ram_pinned_bytes = _safe_int(eng.get("mem_ram_pinned_bytes"))
+    ram_cold_lut_bytes = _safe_int(eng.get("mem_ram_cold_lut_bytes"))
+    ram_row_ring_bytes = _safe_int(eng.get("mem_ram_row_ring_bytes"))
+    ram_pool_bytes = _safe_int(eng.get("mem_ram_pool_bytes"))
+    exact_ram = any(x is not None for x in (ram_experts_bytes, ram_pinned_bytes, ram_cold_lut_bytes, ram_row_ring_bytes))
+    ram_other_engine_bytes = None
+    if engine_rss is not None and exact_ram:
+        # Note: offloaded experts may exceed RSS if mmapped pages are partially paged out; clamp residual at 0.
+        known_in_rss = (ram_pinned_bytes or 0) + (ram_cold_lut_bytes or 0) + (ram_row_ring_bytes or 0) + (ram_experts_bytes or 0)
+        ram_other_engine_bytes = max(0, engine_rss - known_in_rss)
+
     cc_bytes = _safe_int(cc.get("bytes")) if cc.get("enabled") else None
     cc_budget_mib = _safe_int(cc.get("budget_mib")) if cc.get("enabled") else None
 
@@ -601,6 +614,13 @@ def build_breakdown(*, engine_info: dict | None, hardware: dict | None,
             "system_used_bytes": _safe_int(hw.get("ram_used")),
             "system_total_bytes": _safe_int(hw.get("ram_total")),
             "engine_rss_bytes": engine_rss,
+            "ram_experts_bytes": ram_experts_bytes,
+            "ram_pinned_bytes": ram_pinned_bytes,
+            "ram_cold_lut_bytes": ram_cold_lut_bytes,
+            "ram_row_ring_bytes": ram_row_ring_bytes,
+            "ram_pool_bytes": ram_pool_bytes,
+            "ram_other_engine_bytes": ram_other_engine_bytes,
+            "exact_engine_ram": exact_ram,
             "vision_rss_bytes": vision_rss,
             "vision_device": vision_device,
             "vision_elastic_mib": vision_elastic_mib,

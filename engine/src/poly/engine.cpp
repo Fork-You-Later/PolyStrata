@@ -12955,6 +12955,18 @@ VramBreakdown Engine::vram_breakdown() const {
     return out;
 }
 
+RamBreakdown Engine::ram_breakdown() const {
+    RamBreakdown out{};
+    out.row_ring = (uint64_t) pinned_row_ring_bytes();
+    for (const Engine* e = this; e; e = e->next_.get()) {
+        out.experts_outside += (uint64_t) e->outside_bytes_;
+        out.pinned_mirror += (uint64_t) e->pinned_mirror_bytes();
+        out.cold_lut += (uint64_t) e->cold_lut_bytes_;
+        out.pool_budget += (uint64_t) e->pool_bytes_;
+    }
+    return out;
+}
+
 std::string Engine::gpu_pci_bus_ids() const {
 #if defined(STRATA_USE_HIP) || (!defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL))
     std::vector<std::string> seen;

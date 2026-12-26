@@ -4815,6 +4815,13 @@ int serve(Session& ss) {
                     (unsigned long long) vb.carry, (unsigned long long) vb.prompt,
                     (unsigned long long) vb.work, (unsigned long long) vb.agg,
                     (unsigned long long) vb.dmtp, (unsigned long long) vb.screen);
+        const strata::poly::RamBreakdown rb = engine.ram_breakdown();
+        std::printf(" mem_ram_experts_bytes=%llu mem_ram_pinned_bytes=%llu"
+                    " mem_ram_cold_lut_bytes=%llu mem_ram_row_ring_bytes=%llu"
+                    " mem_ram_pool_bytes=%llu",
+                    (unsigned long long) rb.experts_outside, (unsigned long long) rb.pinned_mirror,
+                    (unsigned long long) rb.cold_lut, (unsigned long long) rb.row_ring,
+                    (unsigned long long) rb.pool_budget);
     }
     std::printf("\n");
     std::printf("READY %d stop\n", engine.max_context());

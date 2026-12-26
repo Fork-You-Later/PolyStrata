@@ -548,6 +548,14 @@ struct VramBreakdown {
     uint64_t screen = 0;
 };
 
+struct RamBreakdown {
+    uint64_t experts_outside = 0;
+    uint64_t pinned_mirror = 0;
+    uint64_t cold_lut = 0;
+    uint64_t row_ring = 0;
+    uint64_t pool_budget = 0;
+};
+
 /// The most likely token of n logits: the first of the largest.
 int most_likely(const float* logits, int n);
 
@@ -1339,6 +1347,8 @@ public:
     StateArenaTelemetry state_arena_telemetry() const;
     /// Startup/diagnostic breakdown of mapped VRAM allocations summed across stages (no hot-path work).
     VramBreakdown vram_breakdown() const;
+    /// Startup/diagnostic breakdown of host RAM allocations summed across stages (no hot-path work).
+    RamBreakdown ram_breakdown() const;
     /// Normalized PCI bus IDs ("domain:bus:dev.fn", comma-separated across split cards) of the GPUs this engine uses;
     /// empty on backends without PCI bus IDs (Metal/SYCL) or when unavailable.
     std::string gpu_pci_bus_ids() const;
