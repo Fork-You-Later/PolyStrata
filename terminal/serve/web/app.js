@@ -1277,7 +1277,7 @@ function renderMemoryBreakdown(mb) {
       rParts.push(
         {label: "Vision encoder", val: visB, text: fmtB(visB), cls: "vision", tip: "Resident RAM used by the separate strata-vision (mmproj) process."},
         {label: "Conv cache (RAM)", val: ccB, text: fmtB(ccB), cls: "conv", tip: "RAM held by parked conversation states (--conversation-cache-mib)."},
-        {label: "OS & other apps", val: sysB, text: fmtB(sysB), cls: "sys", tip: "Windows/OS, browsers, and other running processes (plus mmapped file standby when active)."},
+        {label: "OS & other apps", val: sysB, text: fmtB(sysB), cls: "sys", tip: "Windows/OS, browsers, and other running processes (active resident RAM; untouched mmapped PLE pages stay in OS standby / Free)."},
         {label: "Free", val: freeB, text: fmtB(freeB), cls: "free", tip: "Unallocated physical RAM.", sep: true},
       );
       cols.push(renderTierCol("System RAM", `${gb(r.system_used_bytes || 0)}<small>/ ${gb(r.system_total_bytes, 0)} GB</small>`, r.system_total_bytes, rParts, rNote));
