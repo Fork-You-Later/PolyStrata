@@ -19986,9 +19986,14 @@ void Engine::load(const Options& o) {
         for (int il = 0; il < n_all; ++il) {
             if (!runs(il)) continue;
             const size_t before = dense_at_;
+            const uint64_t dev_before = dev_alloc_bytes_;
             load_layer(il);
-            if (pass == 0 && il >= n_layer_ && dense_at_ > before)
-                mtp_dense_bytes_ += dense_at_ - before;
+            if (il >= n_layer_) {
+                if (pass == 0 && dense_at_ > before)
+                    mtp_dense_bytes_ += dense_at_ - before;
+                if (pass > 0 && dev_alloc_bytes_ > dev_before)
+                    mtp_dense_bytes_ += (size_t) (dev_alloc_bytes_ - dev_before);
+            }
         }
         if (hi_ == n_layer_) {
             if (has_output_norm()) {
@@ -20005,9 +20010,12 @@ void Engine::load(const Options& o) {
         }
         if (draft_) {
             const size_t before = dense_at_;
+            const uint64_t dev_before = dev_alloc_bytes_;
             load_drafter();
             if (pass == 0 && dense_at_ > before)
                 mtp_dense_bytes_ += dense_at_ - before;
+            if (pass > 0 && dev_alloc_bytes_ > dev_before)
+                mtp_dense_bytes_ += (size_t) (dev_alloc_bytes_ - dev_before);
         }
         if (pass == 0) {
             dense_bytes_ = dense_at_;

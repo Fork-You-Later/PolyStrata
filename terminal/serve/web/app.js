@@ -1181,7 +1181,7 @@ function renderMemoryBreakdown(mb) {
           {label: "Expert cache", val: expB, text: fmtB(expB), cls: "experts", tip: "MoE routed experts currently resident in VRAM for fast GPU execution."},
           {label: `KV cache${v.kv_quant ? ` (${v.kv_quant})` : ""}`, val: kvB, text: fmtB(kvB), cls: "kv", tip: "Mapped attention key/value cache VRAM across active slots (grows as context fills)."},
           {label: mtpB > 0 ? "Dense weights" : "Dense & MTP weights", val: dwB, text: fmtB(dwB), cls: "dense", tip: "Engine-allocated dense layers, embeddings, lm_head, norms, and runtime tensors (excluding MTP layers)."},
-          {label: "MTP draft weights", val: mtpB, text: fmtB(mtpB), cls: "mtp", tip: "Multi-Token Prediction (MTP) / embedded draft layer dense weights resident in VRAM."},
+          {label: "MTP draft weights", val: mtpB, text: fmtB(mtpB), cls: "mtp", tip: "Multi-Token Prediction (MTP) dense layer + Q4_0/curated draft head weights in VRAM. (Its routed MoE experts live in the Expert cache / Pinned expert mirror.)"},
           {label: "Subsystem VRAM", val: subB, text: fmtB(subB), cls: "vpool", tip: "Extra subsystem allocations tracked by the engine (e.g., dedicated backend pools)."},
           {label: "VPool (dynamic)", val: vpB, text: fmtB(vpB), cls: "vpool", tip: "Virtual memory pool slack held for fast KV growth and expert resizing."},
           {label: "Stage ring buffer", val: stB, text: fmtB(stB), cls: "stage", tip: "Staging buffer for streaming CPU experts onto the GPU during decode/prefill."},
