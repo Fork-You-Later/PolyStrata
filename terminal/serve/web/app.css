@@ -159,9 +159,9 @@ main { flex: 1; min-height: 0; display: flex; }
   pointer-events: none;
   z-index: 60;
 }
-.mem-dot--stage { background: color-mix(in srgb, var(--st-warn) 80%, var(--st-accent)); }
-.mem-dot--prompt { background: color-mix(in srgb, var(--st-info) 65%, var(--st-warn)); }
-.mem-dot--vpool { background: color-mix(in srgb, var(--st-focus) 55%, var(--st-accent)); }
+.mem-seg--stage, .mem-dot--stage { background: color-mix(in srgb, var(--st-warn) 80%, var(--st-accent)); }
+.mem-seg--prompt, .mem-dot--prompt { background: color-mix(in srgb, var(--st-info) 65%, var(--st-warn)); }
+.mem-seg--vpool, .mem-dot--vpool { background: color-mix(in srgb, var(--st-focus) 55%, var(--st-accent)); }
 .kv-list { display: flex; flex-direction: column; margin: 0; font-size: var(--st-fs-sm); font-variant-numeric: tabular-nums; }
 .kv-list > div { display: flex; justify-content: space-between; align-items: baseline; gap: var(--st-s-3);
                  padding: 6px 0; border-bottom: 1px solid var(--st-line-soft); }
