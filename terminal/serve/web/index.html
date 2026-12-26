@@ -181,11 +181,11 @@
         <div class="req-head"><span class="card-title">Latency, Queue &amp; Topology</span><span class="muted small" id="ops-sum"></span></div>
         <div class="ops-grid">
           <div class="ops-pane">
-            <div class="ops-pane__title">Latency</div>
+            <div class="ops-pane__title">Latency <span class="ops-pane__hint" title="Green dot = p50 median, blue bar = p50 to p95 range, amber tick = p99.">&middot; <span class="wh-key wh-key--p50"></span>p50 <span class="wh-key wh-key--p95"></span>p50–p95 <span class="wh-key wh-key--p99"></span>p99</span></div>
             <div class="ops-kpis" id="ops-kpis"></div>
             <div id="ops-whisker"></div>
             <div class="ops-itl-row">
-              <span class="muted small" id="itl-meta">Inter-token latency: waiting for tokens&hellip;</span>
+              <span class="muted small" id="itl-meta" title="Time between consecutive streamed tokens. With MTP speculative decoding, accepted draft tokens arrive in bursts under 1 ms while p95/p99 reflect verify-step gaps.">Inter-token latency: waiting for tokens&hellip;</span>
               <svg class="st-metric__spark itl-spark" id="sp-itl" viewBox="0 0 100 32" preserveAspectRatio="none">
                 <path class="area" fill="currentColor" opacity=".14"/>
                 <path class="line" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>

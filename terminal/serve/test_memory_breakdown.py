@@ -322,6 +322,7 @@ console.log(JSON.stringify({{ tiers: els["mem-tiers"].innerHTML, exp: els["mem-e
     def test_ui_phase4_disk_table_profile_and_whisker(self):
         app_js = (WEB / "app.js").read_text(encoding="utf-8")
         src = "\n".join([
+            function_source(app_js, "fmtBytes"),
             function_source(app_js, "renderDiskTable"),
             function_source(app_js, "renderProfile"),
             function_source(app_js, "parsePromHistogram"),

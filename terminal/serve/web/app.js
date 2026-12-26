@@ -970,22 +970,33 @@ function renderStackedBar(title, rightLabel, total, parts) {
 
 let lastItl = null, profileOpen = false;
 
-function renderTierCol(label, bigHtml, total, parts) {
+function fmtBytes(b) {
+  if (b == null || !Number.isFinite(b)) return "–";
+  if (b >= 1073741824) return `${fmt(b / 1073741824, b >= 10737418240 ? 1 : 2)} GB`;
+  if (b >= 1048576) return `${fmt(b / 1048576, b >= 10485760 ? 0 : 1)} MB`;
+  if (b >= 1024) return `${fmt(b / 1024, 0)} KB`;
+  return `${fmt(b, 0)} B`;
+}
+
+function renderTierCol(label, bigHtml, total, parts, note) {
   const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
   const valid = total > 0 ? parts.filter((p) => p.val > 0) : [];
   const segs = valid.map((p) => {
     const pct = Math.min(100, (100 * p.val) / total);
-    return `<span class="mem-seg mem-seg--${safe(p.cls)}" style="width:${pct.toFixed(2)}%" title="${safe(p.label)}: ${safe(p.text)} (${fmt(pct, 1)}%)"></span>`;
+    return `<span class="mem-seg mem-seg--${safe(p.cls)}" style="width:${pct.toFixed(2)}%" title="${safe(p.label)}: ${safe(p.text)} (${fmt(pct, 1)}%)${p.tip ? " — " + safe(p.tip) : ""}"></span>`;
   }).join("");
   const rows = valid.map((p) => {
     const pct = (100 * p.val) / total;
-    return `<li><span class="mem-dot mem-dot--${safe(p.cls)}"></span><span class="tier-list__name">${safe(p.label)}</span>` +
-      `<span class="tier-list__val">${safe(p.text)}</span><span class="tier-list__pct">${fmt(pct, 0)}%</span></li>`;
+    const tipAttr = p.tip ? ` title="${safe(p.tip)}"` : "";
+    const clsAttr = p.sep ? ` class="tier-list__sep"` : "";
+    return `<li${clsAttr}${tipAttr}><span class="mem-dot mem-dot--${safe(p.cls)}"></span><span class="tier-list__name">${safe(p.label)}</span>` +
+      `<span class="tier-list__val">${safe(p.text)}</span><span class="tier-list__pct">${pct < 1 && pct > 0 ? "<1" : fmt(pct, 0)}%</span></li>`;
   }).join("");
   return `<div class="tier-col"><div class="tier-col__head"><span class="tier-col__label">${safe(label)}</span></div>` +
     `<div class="tier-col__big">${bigHtml}</div>` +
     `<div class="mem-stack">${segs}</div>` +
-    `<ul class="tier-list">${rows}</ul></div>`;
+    `<ul class="tier-list">${rows}</ul>` +
+    (note ? `<div class="tier-list__note">${safe(note)}</div>` : "") + `</div>`;
 }
 
 function renderDiskTable(d) {
@@ -998,18 +1009,18 @@ function renderDiskTable(d) {
   if (!hasAny) { wrap.innerHTML = ""; return; }
   const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
   const total = Math.max(1, (d.total_bytes || 0) + (d.conv_cache_used_bytes || 0));
-  if (sum) sum.textContent = `${items.length + groups.length} entries · ${gb(total)} GB`;
+  if (sum) sum.textContent = `${items.length + groups.length} entries · ${fmtBytes(total)}`;
   const rows = items.map((it) => {
     const pct = Math.min(100, (100 * (it.bytes || 0)) / total);
     return `<tr><td><strong>${safe(it.label || it.key)}</strong></td><td class="muted small">${safe(it.name || "")}</td>` +
       `<td class="num"><span class="disk-share"><span class="disk-share__bar" style="width:${pct.toFixed(1)}%"></span></span>${fmt(pct, 1)}%</td>` +
-      `<td class="num">${gb(it.bytes)} GB</td></tr>`;
+      `<td class="num">${fmtBytes(it.bytes)}</td></tr>`;
   });
   for (const g of groups) {
     const pct = Math.min(100, (100 * (g.bytes || 0)) / total);
     rows.push(`<tr><td><strong>Conv cache</strong></td><td class="muted small">ID ${safe(g.binds)} · ${fmt(g.files)} file(s)${g.tokens ? ` · ${fmt(g.tokens)} tok` : ""}</td>` +
       `<td class="num"><span class="disk-share"><span class="disk-share__bar" style="width:${pct.toFixed(1)}%"></span></span>${fmt(pct, 1)}%</td>` +
-      `<td class="num">${gb(g.bytes)} GB</td></tr>`);
+      `<td class="num">${fmtBytes(g.bytes)}</td></tr>`);
   }
   wrap.innerHTML = `<table class="st-table"><thead><tr><th>Component</th><th>File / Group</th><th class="num">Share</th><th class="num">Size</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
 }
@@ -1056,7 +1067,7 @@ function renderItl(itl) {
     return;
   }
   if ($("sp-itl")) spark("sp-itl", itl.recent_ms || []);
-  if (meta) meta.textContent = `Inter-token latency · last ${fmt(itl.count)} tokens · min ${fmt(itl.min_ms, 1)} ms · max ${fmt(itl.max_ms, 1)} ms`;
+  if (meta) meta.textContent = `Inter-token latency · last ${fmt(itl.count)} tokens · min ${fmt(itl.min_ms, 1)} ms · max ${fmt(itl.max_ms, 1)} ms (draft bursts <1 ms with MTP)`;
   renderWhiskerChart();
 }
 
@@ -1066,37 +1077,83 @@ function renderWhiskerChart() {
   const ttft = parsePromHistogram(lastPromText, "vllm:time_to_first_token_seconds");
   const e2e = parsePromHistogram(lastPromText, "vllm:e2e_request_latency_seconds");
   const itlProm = parsePromHistogram(lastPromText, "vllm:inter_token_latency_seconds");
+  const fmtSec = (s) => (s >= 1 ? {val: s, unit: "s", d: s >= 10 ? 1 : 2} : {val: s * 1000, unit: "ms", d: 0});
   const items = [];
-  if (ttft) items.push({label: "TTFT", p50: ttft.p50 * 1000, p95: ttft.p95 * 1000, p99: null, max: ttft.p95 * 1000, unit: "ms", sub: `p95 ${fmt(ttft.p95 * 1000, 0)} ms`});
-  if (lastItl && lastItl.count > 0) {
-    items.push({label: "ITL (true)", p50: lastItl.p50_ms, p95: lastItl.p95_ms, p99: lastItl.p99_ms, max: lastItl.max_ms || lastItl.p99_ms, unit: "ms", sub: `p95 ${fmt(lastItl.p95_ms, 1)} ms`});
-  } else if (itlProm) {
-    items.push({label: "ITL (avg)", p50: itlProm.p50 * 1000, p95: itlProm.p95 * 1000, p99: null, max: itlProm.p95 * 1000, unit: "ms", sub: `p95 ${fmt(itlProm.p95 * 1000, 1)} ms`});
+  if (ttft) {
+    const f = fmtSec(ttft.p95);
+    const useS = ttft.p95 >= 1;
+    items.push({
+      label: "TTFT",
+      tip: "Time to first token: includes queue wait, prompt prefill, and first decode step.",
+      p50: useS ? ttft.p50 : ttft.p50 * 1000,
+      p95: useS ? ttft.p95 : ttft.p95 * 1000,
+      p99: null,
+      max: useS ? ttft.p95 : ttft.p95 * 1000,
+      unit: useS ? "s" : "ms",
+      d: useS ? (ttft.p50 >= 10 ? 1 : 2) : 0,
+      sub: `p95 ${fmt(f.val, f.d)} ${f.unit}`,
+    });
   }
-  if (e2e) items.push({label: "E2E", p50: e2e.p50, p95: e2e.p95, p99: null, max: e2e.p95, unit: "s", sub: `p95 ${fmt(e2e.p95, 2)} s`});
+  if (lastItl && lastItl.count > 0) {
+    items.push({
+      label: "ITL (true)",
+      tip: "Gap between consecutive streamed tokens. With MTP speculative decoding, accepted draft tokens arrive in bursts <1 ms apart while p95/p99 reflect verify-step gaps.",
+      p50: lastItl.p50_ms,
+      p95: lastItl.p95_ms,
+      p99: lastItl.p99_ms,
+      max: lastItl.max_ms || lastItl.p99_ms,
+      unit: "ms",
+      d: 1,
+      sub: `p95 ${fmt(lastItl.p95_ms, 1)} ms · p99 ${fmt(lastItl.p99_ms, 1)}`,
+    });
+  } else if (itlProm) {
+    items.push({
+      label: "ITL (avg)",
+      tip: "Per-request mean inter-token gap from Prometheus histogram buckets.",
+      p50: itlProm.p50 * 1000,
+      p95: itlProm.p95 * 1000,
+      p99: null,
+      max: itlProm.p95 * 1000,
+      unit: "ms",
+      d: 1,
+      sub: `p95 ${fmt(itlProm.p95 * 1000, 1)} ms`,
+    });
+  }
+  if (e2e) {
+    items.push({
+      label: "E2E",
+      tip: "Total request wall-clock time from arrival to final token.",
+      p50: e2e.p50,
+      p95: e2e.p95,
+      p99: null,
+      max: e2e.p95,
+      unit: "s",
+      d: e2e.p95 >= 10 ? 1 : 2,
+      sub: `p95 ${fmt(e2e.p95, e2e.p95 >= 10 ? 1 : 2)} s`,
+    });
+  }
   if (kpiEl) {
     kpiEl.innerHTML = ["TTFT", "ITL", "E2E"].map((name) => {
       const it = items.find((x) => x.label.startsWith(name));
-      const d = name === "E2E" ? 2 : (name === "ITL" ? 1 : 0);
-      return `<div class="ops-kpi"><span class="ops-kpi__lbl">${safe(name)} p50</span>` +
-        `<span class="ops-kpi__val">${it ? `${fmt(it.p50, d)}<small>${safe(it.unit)}</small>` : "–"}</span>` +
+      return `<div class="ops-kpi"${it && it.tip ? ` title="${safe(it.tip)}"` : ""}><span class="ops-kpi__lbl">${safe(name)} p50</span>` +
+        `<span class="ops-kpi__val">${it ? `${fmt(it.p50, it.d)}<small>${safe(it.unit)}</small>` : "–"}</span>` +
         `<span class="ops-kpi__sub">${it ? safe(it.sub) : "no data yet"}</span></div>`;
     }).join("");
   }
   if (!el) return;
   if (!items.length) { el.innerHTML = ""; return; }
   el.innerHTML = `<div class="whisker-list">` + items.map((it) => {
-    const scale = Math.max(it.max || it.p99 || it.p95 || it.p50 || 1, 0.001) * 1.1;
-    const x = (v) => Math.max(2, Math.min(98, (v / scale) * 96 + 2));
-    const x50 = x(it.p50), x95 = x(it.p95), x99 = it.p99 != null ? x(it.p99) : null;
-    const d = it.unit === "s" ? 2 : 1;
-    return `<div class="whisker-row"><span class="whisker-label">${safe(it.label)}</span>` +
-      `<svg class="whisker-svg" viewBox="0 0 100 18" preserveAspectRatio="none">` +
-      `<line x1="2" y1="9" x2="98" y2="9" stroke="var(--st-line)" stroke-width="2" stroke-linecap="round"/>` +
-      `<line x1="${x50.toFixed(1)}" y1="9" x2="${x95.toFixed(1)}" y2="9" stroke="var(--st-info)" stroke-width="5" stroke-linecap="round"/>` +
-      (x99 != null ? `<line x1="${x99.toFixed(1)}" y1="3" x2="${x99.toFixed(1)}" y2="15" stroke="var(--st-warn)" stroke-width="2"/>` : "") +
-      `<circle cx="${x50.toFixed(1)}" cy="9" r="3.5" fill="var(--st-accent)"/></svg>` +
-      `<span class="whisker-meta">${fmt(it.p50, d)} – ${fmt(it.p95, d)} ${safe(it.unit)}</span></div>`;
+    const scale = Math.max(it.max || it.p99 || it.p95 || it.p50 || 1, 0.001) * 1.08;
+    const pct = (v) => Math.max(0, Math.min(100, (v / scale) * 100));
+    const p50 = pct(it.p50), p95 = pct(it.p95), w = Math.max(1.5, p95 - p50);
+    const p99 = it.p99 != null ? pct(it.p99) : null;
+    return `<div class="whisker-row"><span class="whisker-label"${it.tip ? ` title="${safe(it.tip)}"` : ""}>${safe(it.label)}</span>` +
+      `<div class="whisker-track" title="${safe(it.label)}: p50 ${fmt(it.p50, it.d)} ${safe(it.unit)} · p95 ${fmt(it.p95, it.d)} ${safe(it.unit)}${it.p99 != null ? ` · p99 ${fmt(it.p99, it.d)} ${safe(it.unit)}` : ""}">` +
+      `<div class="whisker-rail"></div>` +
+      `<div class="whisker-bar" style="left:${p50.toFixed(2)}%;width:${w.toFixed(2)}%"></div>` +
+      (p99 != null ? `<div class="whisker-tick" style="left:${p99.toFixed(2)}%"></div>` : "") +
+      `<div class="whisker-dot" style="left:${p50.toFixed(2)}%"></div></div>` +
+      `<span class="whisker-meta">${fmt(it.p50, it.d)} – ${fmt(it.p95, it.d)} ${safe(it.unit)}</span></div>`;
   }).join("") + `</div>`;
 }
 
@@ -1111,35 +1168,52 @@ function renderMemoryBreakdown(mb) {
   const sum = $("mem-sum");
   if (sum) sum.textContent = d.total_bytes ? `${gb(d.total_bytes)} GB files on disk` : "";
 
+  const fmtB = typeof fmtBytes === "function" ? fmtBytes : (b) => `${gb(b)} GB`;
   const tiersEl = $("mem-tiers");
   if (tiersEl) {
     const cols = [];
-    // 1. GPU VRAM
+    // 1. GPU VRAM — fine-grained breakdown when strata-poly reports mem_*_bytes
     if (v.gpu_total_bytes > 0) {
       const expB = Math.max(0, v.expert_cache_bytes || 0);
       const vParts = [];
+      let vNote = "";
       if (v.exact_engine_breakdown) {
         const kvB = Math.max(0, v.kv_mapped_bytes || 0);
-        const bufB = Math.max(0, (v.scratch_buffers_bytes || 0) + (v.vpool_bytes || 0) + (v.draft_bytes || 0));
+        const vpB = Math.max(0, v.vpool_bytes || 0);
+        const stB = Math.max(0, v.stage_bytes || 0);
+        const prB = Math.max(0, v.prompt_buf_bytes || 0);
+        const wkB = Math.max(0, v.work_buf_bytes || 0);
+        const crB = Math.max(0, v.carry_bytes || 0);
+        const agB = Math.max(0, v.cuda_agg_bytes || 0);
+        const dmB = Math.max(0, v.dmtp_bytes || 0);
+        const scB = Math.max(0, v.screen_bytes || 0);
         const resB = Math.max(0, v.residual_vram_bytes || 0);
-        const freeB = Math.max(0, v.gpu_total_bytes - expB - kvB - bufB - resB);
+        const freeB = Math.max(0, v.gpu_total_bytes - expB - kvB - vpB - stB - prB - wkB - crB - agB - dmB - scB - resB);
         vParts.push(
-          {label: "Expert cache", val: expB, text: `${gb(expB)} GB`, cls: "experts"},
-          {label: `KV cache${v.kv_quant ? ` (${v.kv_quant})` : ""}`, val: kvB, text: `${gb(kvB)} GB`, cls: "kv"},
-          {label: "Buffers & draft", val: bufB, text: `${gb(bufB)} GB`, cls: "buffers"},
-          {label: "Weights & other", val: resB, text: `${gb(resB)} GB`, cls: "other-vram"},
-          {label: "Free", val: freeB, text: `${gb(freeB)} GB`, cls: "free"},
+          {label: "Expert cache", val: expB, text: fmtB(expB), cls: "experts", tip: "MoE routed experts currently resident in VRAM for fast GPU execution."},
+          {label: `KV cache${v.kv_quant ? ` (${v.kv_quant})` : ""}`, val: kvB, text: fmtB(kvB), cls: "kv", tip: "Mapped attention key/value cache VRAM across active slots."},
+          {label: "VPool (dynamic)", val: vpB, text: fmtB(vpB), cls: "vpool", tip: "Virtual memory pool slack held for fast KV growth and expert resizing."},
+          {label: "Stage ring buffer", val: stB, text: fmtB(stB), cls: "stage", tip: "Staging buffer for streaming CPU experts onto the GPU during decode/prefill."},
+          {label: "Prompt scratch", val: prB, text: fmtB(prB), cls: "prompt", tip: "Temporary VRAM activations buffer used during prompt prefill."},
+          {label: "Work buffer", val: wkB, text: fmtB(wkB), cls: "buffers", tip: "General compute workspace for attention and MLP kernels."},
+          {label: "Carry buffer", val: crB, text: fmtB(crB), cls: "buffers", tip: "Carry-over row buffer lent from the expert cache during multi-pass reads."},
+          {label: "CUDA agg buffer", val: agB, text: fmtB(agB), cls: "buffers", tip: "Temporary aggregation/deferred-save VMM buffer."},
+          {label: "DMTP draft", val: dmB, text: fmtB(dmB), cls: "draft", tip: "Pre-allocated VRAM for speculative DMTP draft layers."},
+          {label: "Draft screen", val: scB, text: fmtB(scB), cls: "draft", tip: "Pre-allocated VRAM for draft-head screening."},
+          {label: "Weights & other", val: resB, text: fmtB(resB), cls: "other-vram", tip: "Dense layers, embeddings, CUDA context, graphs, and non-engine GPU usage."},
+          {label: "Free", val: freeB, text: fmtB(freeB), cls: "free", tip: "Unallocated VRAM headroom.", sep: true},
         );
       } else {
         const otherB = Math.max(0, v.other_vram_bytes != null ? v.other_vram_bytes : Math.max(0, (v.gpu_used_bytes || 0) - expB));
         const freeB = Math.max(0, v.gpu_total_bytes - expB - otherB);
         vParts.push(
-          {label: "Expert cache", val: expB, text: `${gb(expB)} GB`, cls: "experts"},
-          {label: `Model / KV${v.kv_quant ? ` (${v.kv_quant})` : ""}`, val: otherB, text: `${gb(otherB)} GB`, cls: "other-vram"},
-          {label: "Free", val: freeB, text: `${gb(freeB)} GB`, cls: "free"},
+          {label: "Expert cache", val: expB, text: fmtB(expB), cls: "experts", tip: "MoE routed experts currently resident in VRAM."},
+          {label: `Model / KV${v.kv_quant ? ` (${v.kv_quant})` : ""}`, val: otherB, text: fmtB(otherB), cls: "other-vram", tip: "Dense weights, KV cache, scratch buffers, and non-engine GPU usage (restart with rebuilt strata-poly.exe for exact split)."},
+          {label: "Free", val: freeB, text: fmtB(freeB), cls: "free", tip: "Unallocated VRAM headroom.", sep: true},
         );
+        vNote = "Aggregate view — restart with rebuilt strata-poly.exe for exact KV / buffer split.";
       }
-      cols.push(renderTierCol("GPU VRAM", `${gb(v.gpu_used_bytes || 0)}<small>/ ${gb(v.gpu_total_bytes, 0)} GB</small>`, v.gpu_total_bytes, vParts));
+      cols.push(renderTierCol("GPU VRAM", `${gb(v.gpu_used_bytes || 0)}<small>/ ${gb(v.gpu_total_bytes, 0)} GB</small>`, v.gpu_total_bytes, vParts, vNote));
     }
     // 2. System RAM
     if (r.system_total_bytes > 0) {
@@ -1149,13 +1223,16 @@ function renderMemoryBreakdown(mb) {
       const sysB = Math.max(0, (r.system_used_bytes || 0) - engB - visB - ccB);
       const freeB = Math.max(0, r.system_total_bytes - (engB + visB + ccB + sysB));
       const engLbl = r.ple_mode ? `Engine RSS (PLE ${r.ple_mode})` : "Engine RSS";
+      const rNote = r.vision_alive
+        ? `Vision encoder active on ${(r.vision_device || "cpu").toUpperCase()}.`
+        : "Vision encoder idle (0 MB until an image arrives). OS cache/mapped PLE lives in OS standby RAM.";
       cols.push(renderTierCol("System RAM", `${gb(r.system_used_bytes || 0)}<small>/ ${gb(r.system_total_bytes, 0)} GB</small>`, r.system_total_bytes, [
-        {label: engLbl, val: engB, text: `${gb(engB)} GB`, cls: "engine-ram"},
-        {label: "Vision encoder", val: visB, text: `${gb(visB)} GB`, cls: "vision"},
-        {label: "Conv cache", val: ccB, text: `${gb(ccB)} GB`, cls: "conv"},
-        {label: "OS & other apps", val: sysB, text: `${gb(sysB)} GB`, cls: "sys"},
-        {label: "Free", val: freeB, text: `${gb(freeB)} GB`, cls: "free"},
-      ]));
+        {label: engLbl, val: engB, text: fmtB(engB), cls: "engine-ram", tip: "Resident host memory of strata-poly (offloaded experts, KV block cache, pinned buffers)."},
+        {label: "Vision encoder", val: visB, text: fmtB(visB), cls: "vision", tip: "Resident RAM used by the separate strata-vision (mmproj) process."},
+        {label: "Conv cache (RAM)", val: ccB, text: fmtB(ccB), cls: "conv", tip: "RAM held by parked conversation states (--conversation-cache-mib)."},
+        {label: "OS & other apps", val: sysB, text: fmtB(sysB), cls: "sys", tip: "Windows/OS, browsers, and other running processes (plus mmapped file standby when active)."},
+        {label: "Free", val: freeB, text: fmtB(freeB), cls: "free", tip: "Unallocated physical RAM.", sep: true},
+      ], rNote));
     }
     // 3. NVMe Disk
     const diskItems = Array.isArray(d.items) ? d.items : [];
@@ -1163,16 +1240,27 @@ function renderMemoryBreakdown(mb) {
     const diskTotal = (d.total_bytes || 0) + diskQuota;
     if (diskTotal > 0) {
       const clsMap = {model: "model", ple: "ple", mmproj: "vision", draft: "draft", draft_vocab: "buffers", ngram: "ngram", expert_profile: "sys", shared_prefix: "conv"};
+      const tipMap = {
+        model: "Primary GGUF weights file on disk.",
+        ple: "External PLE / Engram lookup table (mmapped or read via --ple-direct).",
+        mmproj: "Multimodal vision projector weights for image inputs.",
+        draft: "Speculative draft / MTP model file.",
+        draft_vocab: "Compact draft vocabulary table used by the draft head.",
+        expert_profile: "Saved expert frequency ranking profile.",
+        shared_prefix: "Persisted shared prefix cache directory.",
+      };
       const dParts = diskItems.filter((it) => it.bytes >= 1048576).map((it) => ({
         label: it.label || it.key,
         val: it.bytes,
-        text: `${gb(it.bytes)} GB`,
+        text: fmtB(it.bytes),
         cls: clsMap[it.key] || "sys",
+        tip: tipMap[it.key] || it.name || "",
       }));
       if (diskQuota > 0) {
-        dParts.push({label: "Conv cache quota", val: diskQuota, text: `${gb(diskQuota, 0)} GB`, cls: "conv"});
+        dParts.push({label: "Conv cache quota", val: diskQuota, text: fmtB(diskQuota), cls: "conv", tip: `Disk quota for parked conversations (${fmtB(d.conv_cache_used_bytes || 0)} currently used).`, sep: true});
       }
-      cols.push(renderTierCol("NVMe Disk", `${gb(d.total_bytes || 0)}<small>GB files</small>`, diskTotal, dParts));
+      const dNote = d.conv_cache_used_bytes > 0 ? `Conv disk cache: ${fmtB(d.conv_cache_used_bytes)} used (${fmt(d.conv_cache_files || 0)} file${d.conv_cache_files === 1 ? "" : "s"}).` : "";
+      cols.push(renderTierCol("NVMe Disk", `${gb(d.total_bytes || 0)}<small>GB files</small>`, diskTotal, dParts, dNote));
     }
     tiersEl.innerHTML = cols.join("");
   }
@@ -1183,7 +1271,7 @@ function renderMemoryBreakdown(mb) {
       const pct = Math.min(100, (100 * ex.vram) / ex.total);
       const off = Math.max(0, ex.offloaded != null ? ex.offloaded : (ex.total - ex.vram));
       expEl.hidden = false;
-      expEl.innerHTML = `<div class="expert-strip__head"><span class="expert-strip__title">Expert Residency</span>` +
+      expEl.innerHTML = `<div class="expert-strip__head" title="Share of MoE routed experts cached in VRAM vs. computed on CPU from host RAM."><span class="expert-strip__title">Expert Residency</span>` +
         `<span class="muted">${fmt(ex.vram)} in VRAM · ${fmt(off)} on CPU${ex.cpu_threads ? ` (${fmt(ex.cpu_threads)} threads)` : ""}</span>` +
         `<span class="expert-strip__pct">${fmt(pct, 1)}% GPU</span></div>` +
         `<div class="mem-stack"><span class="mem-seg mem-seg--experts" style="width:${pct.toFixed(2)}%"></span>` +
@@ -1808,17 +1896,17 @@ function renderOps() {
   const kvEl = $("ops-kv");
   if (kvEl) {
     const rows = [
-      ["State", inst.state || null],
-      ["Slots", w.slots_effective != null ? `${fmt(w.slots_effective)} eff / ${fmt(w.slots_requested ?? w.slots_effective)} req` : null],
-      ["Active / queued", w.active != null ? `${fmt(w.active)} active · ${fmt(w.queued || 0)} queued` : null],
-      ["Oldest wait", w.oldest_queue_s > 0 ? `${fmt(w.oldest_queue_s, 1)} s` : null],
-      ["Timeouts / disconnects", `${fmt(w.queue_timeouts || 0)} / ${fmt(w.client_disconnect_cancels || 0)}`],
-      ["Spec accept", draftsOff > 0 ? `${fmt((100 * (draftsAcc || 0)) / draftsOff, 1)}% (${fmt(draftsAcc || 0)}/${fmt(draftsOff)})` : null],
-      ["Topology", topo.mode || null],
-      ["Devices", devStr],
-      ["Stages", stageStr],
+      ["State", inst.state || null, "Engine readiness state (ready or draining during shutdown/reload)."],
+      ["Slots", w.slots_effective != null ? `${fmt(w.slots_effective)} eff / ${fmt(w.slots_requested ?? w.slots_effective)} req` : null, "Parallel request slots actually active vs. requested by the profile."],
+      ["Active / queued", w.active != null ? `${fmt(w.active)} active · ${fmt(w.queued || 0)} queued` : null, "Requests currently executing vs. waiting in the queue."],
+      ["Oldest wait", w.oldest_queue_s > 0 ? `${fmt(w.oldest_queue_s, 1)} s` : null, "Wait time of the oldest queued request."],
+      ["Timeouts / disconnects", `${fmt(w.queue_timeouts || 0)} / ${fmt(w.client_disconnect_cancels || 0)}`, "Requests dropped due to queue timeout or client disconnect."],
+      ["Spec accept", draftsOff > 0 ? `${fmt((100 * (draftsAcc || 0)) / draftsOff, 1)}% (${fmt(draftsAcc || 0)}/${fmt(draftsOff)})` : null, "Share of MTP / speculative draft tokens accepted by the main model."],
+      ["Topology", topo.mode || null, "Single-GPU, multi-GPU layer split, or replica serving mode."],
+      ["Devices", devStr, "GPU indices assigned to this server instance."],
+      ["Stages", stageStr, "Layer ranges placed on each GPU when layer-split is active."],
     ].filter((r) => r[1] != null);
-    kvEl.innerHTML = rows.map(([k, v]) => `<div><dt>${safe(k)}</dt><dd>${safe(v)}</dd></div>`).join("");
+    kvEl.innerHTML = rows.map(([k, v, tip]) => `<div title="${safe(tip)}"><dt>${safe(k)}</dt><dd>${safe(v)}</dd></div>`).join("");
   }
 
   const sum = $("ops-sum");
