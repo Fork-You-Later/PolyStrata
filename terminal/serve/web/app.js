@@ -1236,6 +1236,7 @@ function renderMemoryBreakdown(mb) {
         const rpB = Math.max(0, r.ram_pinned_bytes || 0);
         const rlB = Math.max(0, r.ram_cold_lut_bytes || 0);
         const rrB = Math.max(0, r.ram_row_ring_bytes || 0);
+        const hostLabel = (r.ple_mode === "direct" || r.ple_mode === "mmap") ? `Host KV & PLE (${r.ple_mode})` : "Host KV & buffers";
         if (r.ram_mirror_covers_experts && rpB > 0) {
           // mirror_blocks_ already holds offloaded experts (+ spare slots); file-mapped pages were dropped.
           const known = rpB + rlB + rrB;
@@ -1247,7 +1248,7 @@ function renderMemoryBreakdown(mb) {
             {label: "Pinned expert mirror", val: Math.min(engB, rpB), text: fmtB(rpB), cls: "engine-ram", tip: mirrorTip},
             {label: "Cold LUT table", val: rlB, text: fmtB(rlB), cls: "vpool", tip: "Host lookup table weights for cold experts (--cold-lut)."},
             {label: "Pinned row ring", val: rrB, text: fmtB(rrB), cls: "stage", tip: "Pinned staging ring for asynchronous row/expert transfers."},
-            {label: r.ple_mode ? `Host KV & PLE (${r.ple_mode})` : "Host KV & buffers", val: otherEng, text: fmtB(otherEng), cls: "buffers", tip: "Remaining Engine RSS: host KV block cache, runtime buffers, dense copies, and resident PLE pages."},
+            {label: hostLabel, val: otherEng, text: fmtB(otherEng), cls: "buffers", tip: "Remaining Engine RSS: host KV block cache, runtime buffers, dense copies, and resident pages."},
           );
         } else {
           const effExperts = Math.min(engB, reB);
@@ -1257,7 +1258,7 @@ function renderMemoryBreakdown(mb) {
             {label: "Offloaded experts", val: effExperts, text: fmtB(reB), cls: "engine-ram", tip: "MoE routed experts outside VRAM served by CPU threads from host RAM / mmap."},
             {label: "Cold LUT table", val: rlB, text: fmtB(rlB), cls: "vpool", tip: "Host lookup table weights for cold experts (--cold-lut)."},
             {label: "Pinned row ring", val: rrB, text: fmtB(rrB), cls: "stage", tip: "Pinned staging ring for asynchronous row/expert transfers."},
-            {label: r.ple_mode ? `Host KV & PLE (${r.ple_mode})` : "Host KV & buffers", val: otherEng, text: fmtB(otherEng), cls: "buffers", tip: "Remaining Engine RSS: host KV block cache, runtime buffers, dense copies, and resident PLE pages."},
+            {label: hostLabel, val: otherEng, text: fmtB(otherEng), cls: "buffers", tip: "Remaining Engine RSS: host KV block cache, runtime buffers, dense copies, and resident pages."},
           );
         }
       } else {
