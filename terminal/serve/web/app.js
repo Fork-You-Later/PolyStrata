@@ -987,7 +987,7 @@ function renderTierCol(label, bigHtml, total, parts, note) {
   }).join("");
   const rows = valid.map((p) => {
     const pct = (100 * p.val) / total;
-    const tipAttr = p.tip ? ` title="${safe(p.tip)}"` : "";
+    const tipAttr = p.tip ? ` data-tip="${safe(p.tip)}"` : "";
     const clsAttr = p.sep ? ` class="tier-list__sep"` : "";
     return `<li${clsAttr}${tipAttr}><span class="mem-dot mem-dot--${safe(p.cls)}"></span><span class="tier-list__name">${safe(p.label)}</span>` +
       `<span class="tier-list__val">${safe(p.text)}</span><span class="tier-list__pct">${pct < 1 && pct > 0 ? "<1" : fmt(pct, 0)}%</span></li>`;
@@ -1022,7 +1022,7 @@ function renderDiskTable(d) {
       `<td class="num"><span class="disk-share"><span class="disk-share__bar" style="width:${pct.toFixed(1)}%"></span></span>${fmt(pct, 1)}%</td>` +
       `<td class="num">${fmtBytes(g.bytes)}</td></tr>`);
   }
-  wrap.innerHTML = `<table class="st-table"><thead><tr><th>Component</th><th>File / Group</th><th class="num">Share</th><th class="num">Size</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
+  wrap.innerHTML = `<table class="st-table"><thead><tr><th>Component</th><th>File / Group</th><th class="num" data-tip="Percentage of total listed disk usage (model files + conversation cache).">% of total</th><th class="num">Size</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
 }
 
 function renderProfile(p) {
@@ -1135,7 +1135,7 @@ function renderWhiskerChart() {
   if (kpiEl) {
     kpiEl.innerHTML = ["TTFT", "ITL", "E2E"].map((name) => {
       const it = items.find((x) => x.label.startsWith(name));
-      return `<div class="ops-kpi"${it && it.tip ? ` title="${safe(it.tip)}"` : ""}><span class="ops-kpi__lbl">${safe(name)} p50</span>` +
+      return `<div class="ops-kpi"${it && it.tip ? ` data-tip="${safe(it.tip)}"` : ""}><span class="ops-kpi__lbl">${safe(name)} p50</span>` +
         `<span class="ops-kpi__val">${it ? `${fmt(it.p50, it.d)}<small>${safe(it.unit)}</small>` : "–"}</span>` +
         `<span class="ops-kpi__sub">${it ? safe(it.sub) : "no data yet"}</span></div>`;
     }).join("");
@@ -1147,8 +1147,8 @@ function renderWhiskerChart() {
     const pct = (v) => Math.max(0, Math.min(100, (v / scale) * 100));
     const p50 = pct(it.p50), p95 = pct(it.p95), w = Math.max(1.5, p95 - p50);
     const p99 = it.p99 != null ? pct(it.p99) : null;
-    return `<div class="whisker-row"><span class="whisker-label"${it.tip ? ` title="${safe(it.tip)}"` : ""}>${safe(it.label)}</span>` +
-      `<div class="whisker-track" title="${safe(it.label)}: p50 ${fmt(it.p50, it.d)} ${safe(it.unit)} · p95 ${fmt(it.p95, it.d)} ${safe(it.unit)}${it.p99 != null ? ` · p99 ${fmt(it.p99, it.d)} ${safe(it.unit)}` : ""}">` +
+    return `<div class="whisker-row"><span class="whisker-label"${it.tip ? ` data-tip="${safe(it.tip)}"` : ""}>${safe(it.label)}</span>` +
+      `<div class="whisker-track" data-tip="${safe(it.label)}: p50 ${fmt(it.p50, it.d)} ${safe(it.unit)} · p95 ${fmt(it.p95, it.d)} ${safe(it.unit)}${it.p99 != null ? ` · p99 ${fmt(it.p99, it.d)} ${safe(it.unit)}` : ""}">` +
       `<div class="whisker-rail"></div>` +
       `<div class="whisker-bar" style="left:${p50.toFixed(2)}%;width:${w.toFixed(2)}%"></div>` +
       (p99 != null ? `<div class="whisker-tick" style="left:${p99.toFixed(2)}%"></div>` : "") +
@@ -1896,17 +1896,17 @@ function renderOps() {
   const kvEl = $("ops-kv");
   if (kvEl) {
     const rows = [
-      ["State", inst.state || null, "Engine readiness state (ready or draining during shutdown/reload)."],
-      ["Slots", w.slots_effective != null ? `${fmt(w.slots_effective)} eff / ${fmt(w.slots_requested ?? w.slots_effective)} req` : null, "Parallel request slots actually active vs. requested by the profile."],
-      ["Active / queued", w.active != null ? `${fmt(w.active)} active · ${fmt(w.queued || 0)} queued` : null, "Requests currently executing vs. waiting in the queue."],
-      ["Oldest wait", w.oldest_queue_s > 0 ? `${fmt(w.oldest_queue_s, 1)} s` : null, "Wait time of the oldest queued request."],
-      ["Timeouts / disconnects", `${fmt(w.queue_timeouts || 0)} / ${fmt(w.client_disconnect_cancels || 0)}`, "Requests dropped due to queue timeout or client disconnect."],
-      ["Spec accept", draftsOff > 0 ? `${fmt((100 * (draftsAcc || 0)) / draftsOff, 1)}% (${fmt(draftsAcc || 0)}/${fmt(draftsOff)})` : null, "Share of MTP / speculative draft tokens accepted by the main model."],
+      ["State", inst.state || null, "Engine readiness state (ready, or draining during shutdown/reload)."],
+      ["Parallel slots", w.slots_effective != null ? `${fmt(w.slots_effective)} active (${fmt(w.slots_requested ?? w.slots_effective)} configured)` : null, "How many requests can run side-by-side right now (active) vs. configured in the profile."],
+      ["Active / queued", w.active != null ? `${fmt(w.active)} running · ${fmt(w.queued || 0)} waiting` : null, "Requests currently executing vs. waiting in the queue."],
+      ["Oldest wait", w.oldest_queue_s > 0 ? `${fmt(w.oldest_queue_s, 1)} s` : null, "How long the oldest waiting request has been in the queue."],
+      ["Timeouts / dropped", `${fmt(w.queue_timeouts || 0)} / ${fmt(w.client_disconnect_cancels || 0)}`, "Requests aborted due to queue timeout or client disconnect."],
+      ["MTP draft accept", draftsOff > 0 ? `${fmt((100 * (draftsAcc || 0)) / draftsOff, 1)}% (${fmt(draftsAcc || 0)} / ${fmt(draftsOff)})` : null, "Share of MTP speculative draft tokens accepted by the main model."],
       ["Topology", topo.mode || null, "Single-GPU, multi-GPU layer split, or replica serving mode."],
       ["Devices", devStr, "GPU indices assigned to this server instance."],
       ["Stages", stageStr, "Layer ranges placed on each GPU when layer-split is active."],
     ].filter((r) => r[1] != null);
-    kvEl.innerHTML = rows.map(([k, v, tip]) => `<div title="${safe(tip)}"><dt>${safe(k)}</dt><dd>${safe(v)}</dd></div>`).join("");
+    kvEl.innerHTML = rows.map(([k, v, tip]) => `<div data-tip="${safe(tip)}"><dt>${safe(k)}</dt><dd>${safe(v)}</dd></div>`).join("");
   }
 
   const sum = $("ops-sum");

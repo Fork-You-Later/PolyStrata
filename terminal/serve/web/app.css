@@ -132,9 +132,33 @@ main { flex: 1; min-height: 0; display: flex; }
                 border-radius: 1px; background: var(--st-warn); }
 .whisker-meta { text-align: right; color: var(--st-ink-muted); white-space: nowrap; }
 .tier-list li { cursor: default; }
-.tier-list li[title] { cursor: help; }
+.tier-list li[data-tip] { cursor: help; }
 .tier-list__note { font-size: 11px; color: var(--st-ink-muted); margin-top: 2px; line-height: 1.4; }
 .tier-list__sep { border-top: 1px solid var(--st-line-soft); padding-top: 4px; margin-top: 2px; }
+/* Instant, crisp tooltips (avoids slow/tiny native Firefox title popups) */
+[data-tip] { position: relative; }
+[data-tip]:hover::after, [data-tip]:focus-visible::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 7px);
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 270px;
+  padding: 7px 10px;
+  border-radius: var(--st-r-sm);
+  background: var(--st-code-bg);
+  color: var(--st-code-ink);
+  border: 1px solid var(--st-line);
+  box-shadow: var(--st-sh-pop);
+  font: 500 12px/1.4 var(--st-font);
+  letter-spacing: 0;
+  text-transform: none;
+  text-align: left;
+  white-space: normal;
+  pointer-events: none;
+  z-index: 60;
+}
 .mem-dot--stage { background: color-mix(in srgb, var(--st-warn) 80%, var(--st-accent)); }
 .mem-dot--prompt { background: color-mix(in srgb, var(--st-info) 65%, var(--st-warn)); }
 .mem-dot--vpool { background: color-mix(in srgb, var(--st-focus) 55%, var(--st-accent)); }
