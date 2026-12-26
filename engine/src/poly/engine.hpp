@@ -535,6 +535,19 @@ struct HostKvCacheStats {
     int selected_max = 0;
 };
 
+struct VramBreakdown {
+    uint64_t experts = 0;
+    uint64_t kv = 0;
+    uint64_t vpool = 0;
+    uint64_t stage = 0;
+    uint64_t carry = 0;
+    uint64_t prompt = 0;
+    uint64_t work = 0;
+    uint64_t agg = 0;
+    uint64_t dmtp = 0;
+    uint64_t screen = 0;
+};
+
 /// The most likely token of n logits: the first of the largest.
 int most_likely(const float* logits, int n);
 
@@ -1324,6 +1337,8 @@ public:
         bool basinkv_cow_active = false;
     };
     StateArenaTelemetry state_arena_telemetry() const;
+    /// Startup/diagnostic breakdown of mapped VRAM allocations summed across stages (no hot-path work).
+    VramBreakdown vram_breakdown() const;
     /// Normalized PCI bus IDs ("domain:bus:dev.fn", comma-separated across split cards) of the GPUs this engine uses;
     /// empty on backends without PCI bus IDs (Metal/SYCL) or when unavailable.
     std::string gpu_pci_bus_ids() const;

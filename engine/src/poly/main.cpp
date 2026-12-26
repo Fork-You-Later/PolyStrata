@@ -4805,6 +4805,17 @@ int serve(Session& ss) {
         std::printf(" coalesce_warm_unread_auto=1");
     }
 #endif
+    {
+        const strata::poly::VramBreakdown vb = engine.vram_breakdown();
+        std::printf(" mem_experts_bytes=%llu mem_kv_bytes=%llu mem_vpool_bytes=%llu"
+                    " mem_stage_bytes=%llu mem_carry_bytes=%llu mem_prompt_bytes=%llu"
+                    " mem_work_bytes=%llu mem_agg_bytes=%llu mem_dmtp_bytes=%llu mem_screen_bytes=%llu",
+                    (unsigned long long) vb.experts, (unsigned long long) vb.kv,
+                    (unsigned long long) vb.vpool, (unsigned long long) vb.stage,
+                    (unsigned long long) vb.carry, (unsigned long long) vb.prompt,
+                    (unsigned long long) vb.work, (unsigned long long) vb.agg,
+                    (unsigned long long) vb.dmtp, (unsigned long long) vb.screen);
+    }
     std::printf("\n");
     std::printf("READY %d stop\n", engine.max_context());
     std::fflush(stdout);

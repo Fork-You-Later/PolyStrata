@@ -117,6 +117,11 @@ build-vision-cuda12.bat
 # local Windows HIP packaging output
 dist-hip/
 
+# local user profiles, launcher scripts, and benchmark notes
+/RTX3060_SWIFT_BENCH_NOTES.md
+/start-polystrata.bat
+/start-polystrata.ps1
+
 # Terminal / Desktop split: local venvs, build output and archives never enter git
 .terminal-venv/
 .terminal-test-venv/

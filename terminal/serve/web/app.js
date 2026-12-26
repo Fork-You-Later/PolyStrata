@@ -107,13 +107,17 @@ function showTab(name) {
   if (location.hash !== targetHash) history.replaceState(null, "", targetHash || location.pathname);
   if (tab === "monitor") {
     loadMcp();
+    scheduleOps(true);
     if (wantTtrace) {
       setTtraceOpen(true, {scroll: true});
     } else if (ttraceOpen) {
       scheduleTtrace(true);
     }
+    if (logOpen) scheduleLog(true);
   } else {
     stopTtraceTimer();
+    stopOpsTimer();
+    stopLogTimer();
   }
   if (tab === "about") loadConfig();
   if (tab === "requests") showRequests();
@@ -459,6 +463,8 @@ function render(m) {
   if (!modelOp && !localLoad && live.queued > 0) setPill("queued", tr("pill.queued", "{n} queued", {n: live.queued}));
   if (tab === "monitor") renderMonitor(live, hw, st, eng, h, last, m.requests || [], m.totals, m.requests_kept, m.bottleneck);
   if (tab === "monitor") renderConvCache(m.conversation_cache);
+  if (tab === "monitor") renderMemoryBreakdown(m.memory_breakdown);
+  if (tab === "monitor") renderItl(m.itl);
   if (tab === "about") renderAbout(eng, hw, st);
 }
 
@@ -722,8 +728,19 @@ function renderMonitor(live, hw, st, eng, h, last, requests, totals, kept, bottl
   // a model split across several cards (issue #112): the cards show their total / mean / hottest, and each card's own
   const per = (f) => (hw.gpus || []).map((g) => `GPU ${g.index} ${f(g)}`).join(" · ");
   const multi = (hw.gpus || []).length > 1;
+  const gpuParts = [];
+  if (multi) {
+    gpuParts.push(per((g) => (g.util == null ? "–" : `${fmt(g.util)}%`)));
+  } else {
+    gpuParts.push(st.gpu_name || (st.gpu_note ? "not available" : ""));
+    if (hw.gpu_mem_util != null) gpuParts.push(`mem ctrl ${fmt(hw.gpu_mem_util)}%`);
+    if (hw.gpu_sm_clock_mhz != null) gpuParts.push(`${fmt(hw.gpu_sm_clock_mhz)} MHz`);
+  }
+  const throttle = decodeThrottleReasons(hw.gpu_throttle_reasons);
+  if (throttle.length) gpuParts.push(`throttled: ${throttle.join(", ")}`);
   setMetric("gpu", hw.gpu_util == null ? null : fmt(hw.gpu_util), "%",
-            multi ? per((g) => (g.util == null ? "–" : `${fmt(g.util)}%`)) : st.gpu_name || (st.gpu_note ? "not available" : ""));
+            gpuParts.filter(Boolean).join(" · "),
+            throttle.length ? `NVML throttle reasons active: ${throttle.join(", ")}` : (hw.gpu_mem_clock_mhz != null ? `Memory clock: ${fmt(hw.gpu_mem_clock_mhz)} MHz` : ""));
   spark("sp-gpu", h.gpu_util, 100);
   const hasVramAlloc = !multi && (hw.gpu_mem_alloc != null || (eng.vram_used_mib || 0) > 0);
   let vramSub, vramTip = "";
@@ -778,9 +795,12 @@ function renderMonitor(live, hw, st, eng, h, last, requests, totals, kept, bottl
   const width = one.width ? `x${one.width}` + (one.width_max > one.width ? ` of x${one.width_max}` : "") : "";
   const rx = hw.gpu_pcie_rx_mb == null ? ""
            : `${fmt(hw.gpu_pcie_rx_mb, hw.gpu_pcie_rx_mb < 10 ? 1 : 0)} MB/s`;
+  const tx = hw.gpu_pcie_tx_mb == null ? ""
+           : `${fmt(hw.gpu_pcie_tx_mb, hw.gpu_pcie_tx_mb < 10 ? 1 : 0)} MB/s`;
+  const pcieFlow = rx && tx ? `RX ${rx} · TX ${tx}` : rx ? `to GPU ${rx}` : tx ? `TX ${tx}` : "";
   setMetric("pcie", gen ? `Gen${gen}` : null, width,
             multi ? `${per(link)}${rx ? ` · ${rx} total` : ""}`
-                  : rx === "" ? (unread(gen || null) ? "not available" : "") : `to GPU ${rx}` +
+                  : pcieFlow === "" ? (unread(gen || null) ? "not available" : "") : pcieFlow +
                   (hw.gpu_pcie_gen && gen && hw.gpu_pcie_gen < gen ? ` · idle Gen${hw.gpu_pcie_gen}` : ""),
             unread(gen || null) ? st.gpu_note : "");
   spark("sp-pcie", h.gpu_pcie_rx_mb);
@@ -879,18 +899,332 @@ function renderMonitor(live, hw, st, eng, h, last, requests, totals, kept, bottl
   }
 }
 
+function decodeThrottleReasons(mask) {
+  if (typeof mask !== "number" || !Number.isFinite(mask) || mask <= 0) return [];
+  const flags = [
+    [0x0004, "SW power cap"],
+    [0x0008, "HW slowdown"],
+    [0x0010, "sync boost"],
+    [0x0020, "SW thermal"],
+    [0x0040, "HW thermal"],
+    [0x0080, "HW power brake"],
+  ];
+  return flags.filter(([bit]) => (mask & bit) !== 0).map(([, name]) => name);
+}
+
+let bottleneckDetailsOpen = false;
 function renderBottleneck(b) {
   const banner = $("bottleneck-banner"), text = $("bottleneck-text");
+  const more = $("bottleneck-more"), details = $("bottleneck-details");
   if (!banner || !text) return;
   const hide = !b || (b.code === "idle" && b.severity === "ok") || !b.summary;
   banner.hidden = hide;
   if (hide) {
     banner.dataset.severity = "ok";
     text.textContent = "";
+    if (more) more.hidden = true;
+    if (details) { details.hidden = true; details.innerHTML = ""; }
     return;
   }
   banner.dataset.severity = b.severity === "critical" || b.severity === "warn" ? b.severity : "ok";
   text.textContent = b.summary;
+  const d = b.details && typeof b.details === "object" ? b.details : null;
+  if (more && details) {
+    const entries = d ? [
+      ["RAM", d.ram_pct != null ? `${fmt(d.ram_pct, 1)}%` : null],
+      ["Swap", d.swap_gib != null ? `${fmt(d.swap_gib, 2)} GB` : null],
+      ["Pressure", d.memory_pressure || null],
+      ["Disk read", d.disk_read_mb != null ? `${fmt(d.disk_read_mb, 1)} MB/s` : null],
+      ["GPU load", d.gpu_util != null ? `${fmt(d.gpu_util, 1)}%` : null],
+      ["Decode", d.tok_s != null ? `${fmt(d.tok_s, 1)} t/s` : null],
+      ["Prefill", d.prefill_tok_s != null ? `${fmt(d.prefill_tok_s, 1)} t/s` : null],
+      ["Queued", d.queued != null ? fmt(d.queued) : null],
+    ].filter((r) => r[1] != null) : [];
+    const open = typeof bottleneckDetailsOpen !== "undefined" && bottleneckDetailsOpen;
+    const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
+    more.hidden = !entries.length;
+    if (typeof more.setAttribute === "function") more.setAttribute("aria-expanded", String(open));
+    details.hidden = !open || !entries.length;
+    details.innerHTML = entries.map(([k, v]) => `<div><dt>${safe(k)}</dt><dd>${safe(v)}</dd></div>`).join("");
+  }
+}
+
+function renderStackedBar(title, rightLabel, total, parts) {
+  if (!(total > 0)) return "";
+  const valid = parts.filter((p) => p.val > 0);
+  if (!valid.length) return "";
+  const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
+  const segs = valid.map((p) => {
+    const pct = Math.min(100, (100 * p.val) / total);
+    return `<span class="mem-seg mem-seg--${safe(p.cls)}" style="width:${pct.toFixed(2)}%" title="${safe(p.label)}: ${safe(p.text)} (${fmt(pct, 1)}%)"></span>`;
+  }).join("");
+  const leg = valid.map((p) => {
+    const pct = (100 * p.val) / total;
+    return `<span class="mem-legend__item"><span class="mem-dot mem-dot--${safe(p.cls)}"></span>` +
+      `<span>${safe(p.label)} ${safe(p.text)} (${fmt(pct, 0)}%)</span></span>`;
+  }).join("");
+  return `<div class="mem-bar-box"><div class="mem-bar-head"><span>${safe(title)}</span>` +
+    `<span class="muted">${safe(rightLabel)}</span></div>` +
+    `<div class="mem-stack">${segs}</div><div class="mem-legend">${leg}</div></div>`;
+}
+
+let lastItl = null, profileOpen = false;
+
+function renderTierFlow(mb) {
+  const el = $("mem-flow");
+  if (!el) return;
+  const v = mb.vram || {}, r = mb.ram || {}, d = mb.disk || {}, ex = mb.experts || {}, p = mb.profile || {};
+  const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
+  const diskItems = Array.isArray(d.items) ? d.items : [];
+  const dChips = diskItems.slice(0, 4).map((it) => `<span class="tier-chip">${safe(it.label)}: ${safe(gb(it.bytes))} GB</span>`);
+  if (d.conv_cache_quota_bytes > 0) dChips.push(`<span class="tier-chip">Conv cache: ${safe(gb(d.conv_cache_used_bytes || 0))} / ${safe(gb(d.conv_cache_quota_bytes, 0))} GB</span>`);
+  const rChips = [];
+  if (r.engine_rss_bytes > 0) rChips.push(`<span class="tier-chip">Engine: ${safe(gb(r.engine_rss_bytes))} GB</span>`);
+  if (r.ple_mode) rChips.push(`<span class="tier-chip">PLE: ${safe(r.ple_mode)}</span>`);
+  if (ex.offloaded > 0) rChips.push(`<span class="tier-chip">Experts: ${safe(fmt(ex.offloaded))} CPU</span>`);
+  if (r.vision_alive) rChips.push(`<span class="tier-chip">Vision: ${r.vision_rss_bytes ? safe(gb(r.vision_rss_bytes)) + " GB" : "on"}</span>`);
+  if (r.conversation_cache_bytes > 0) rChips.push(`<span class="tier-chip">Conv: ${safe(gb(r.conversation_cache_bytes))} GB</span>`);
+  if (p.kv_block_cache && p.kv_block_cache !== "off") rChips.push(`<span class="tier-chip">KV blocks: ${safe(p.kv_block_cache)}</span>`);
+  const vChips = [];
+  if (v.expert_cache_bytes > 0) vChips.push(`<span class="tier-chip">Experts: ${safe(gb(v.expert_cache_bytes))} GB${ex.vram != null ? ` (${safe(fmt(ex.vram))})` : ""}</span>`);
+  if (v.kv_mapped_bytes > 0) vChips.push(`<span class="tier-chip">KV (${safe(v.kv_quant || "?") }): ${safe(gb(v.kv_mapped_bytes))} GB</span>`);
+  else if (v.kv_quant) vChips.push(`<span class="tier-chip">KV: ${safe(v.kv_quant)}</span>`);
+  if (v.scratch_buffers_bytes > 0) vChips.push(`<span class="tier-chip">Bufs: ${safe(gb(v.scratch_buffers_bytes))} GB</span>`);
+  if (v.draft_bytes > 0) vChips.push(`<span class="tier-chip">Draft: ${safe(gb(v.draft_bytes))} GB</span>`);
+  if (v.vram_free_bytes > 0) vChips.push(`<span class="tier-chip">Free: ${safe(gb(v.vram_free_bytes))} GB</span>`);
+  const node = (title, val, chips) => `<div class="tier-node"><div class="tier-node__head"><span class="tier-node__title">${safe(title)}</span>` +
+    `<span class="tier-node__val">${safe(val)}</span></div><div class="tier-node__chips">${chips.join("")}</div></div>`;
+  el.innerHTML =
+    node("NVMe Disk", d.total_bytes ? `${gb(d.total_bytes)} GB` : "–", dChips) +
+    `<div class="tier-arrow" aria-hidden="true">&#8594;</div>` +
+    node("System RAM", r.system_total_bytes ? `${gb(r.system_used_bytes || 0)} / ${gb(r.system_total_bytes, 0)} GB` : "–", rChips) +
+    `<div class="tier-arrow" aria-hidden="true">&#8594;</div>` +
+    node("GPU VRAM", v.gpu_total_bytes ? `${gb(v.gpu_used_bytes || 0)} / ${gb(v.gpu_total_bytes, 0)} GB` : "–", vChips);
+}
+
+function renderDiskTable(d) {
+  const wrap = $("mem-disk-table-wrap");
+  if (!wrap) return;
+  const items = Array.isArray(d.items) ? d.items : [];
+  const groups = Array.isArray(d.conv_cache_groups) ? d.conv_cache_groups : [];
+  if (!items.length && !groups.length) { wrap.hidden = true; wrap.innerHTML = ""; return; }
+  const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
+  const total = Math.max(1, (d.total_bytes || 0) + (d.conv_cache_used_bytes || 0));
+  const rows = items.map((it) => {
+    const pct = Math.min(100, (100 * (it.bytes || 0)) / total);
+    return `<tr><td><strong>${safe(it.label || it.key)}</strong></td><td class="muted small">${safe(it.name || "")}</td>` +
+      `<td class="num"><span class="disk-share"><span class="disk-share__bar" style="width:${pct.toFixed(1)}%"></span></span>${fmt(pct, 1)}%</td>` +
+      `<td class="num">${gb(it.bytes)} GB</td></tr>`;
+  });
+  for (const g of groups) {
+    const pct = Math.min(100, (100 * (g.bytes || 0)) / total);
+    rows.push(`<tr><td>Conv cache (disk)</td><td class="muted small">ID ${safe(g.binds)} · ${fmt(g.files)} file(s)${g.tokens ? ` · ${fmt(g.tokens)} tok` : ""}</td>` +
+      `<td class="num"><span class="disk-share"><span class="disk-share__bar" style="width:${pct.toFixed(1)}%"></span></span>${fmt(pct, 1)}%</td>` +
+      `<td class="num">${gb(g.bytes)} GB</td></tr>`);
+  }
+  wrap.hidden = false;
+  wrap.innerHTML = `<table class="st-table"><thead><tr><th>Component</th><th>File / Group</th><th class="num">Share</th><th class="num">Size</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
+}
+
+function renderProfile(p) {
+  const card = $("profile-card");
+  if (!card) return;
+  card.hidden = !p;
+  if (!p) return;
+  const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
+  const advs = Array.isArray(p.advisories) ? p.advisories : [];
+  const badge = $("profile-adv-badge");
+  if (badge) {
+    badge.hidden = !advs.length;
+    badge.textContent = `${advs.length} note${advs.length === 1 ? "" : "s"}`;
+  }
+  const meta = $("profile-meta");
+  if (meta) meta.textContent = [p.kv_format ? `kv=${p.kv_format}` : null, p.ple_mode ? `ple=${p.ple_mode}` : null, p.batch ? `batch=${p.batch}` : null, p.display_name].filter(Boolean).join(" · ");
+  const advEl = $("profile-advisories");
+  if (advEl) {
+    advEl.hidden = !advs.length;
+    advEl.innerHTML = advs.map((a) => `<div class="profile-adv" data-level="${safe(a.level || "info")}">${safe(a.message)}</div>`).join("");
+  }
+  const wrap = $("profile-table-wrap");
+  if (!wrap) return;
+  const rows = [
+    ["Memory & KV", "KV format", p.kv_format || "default"],
+    ["Memory & KV", "KV block cache", p.kv_block_cache || "off"],
+    ["Memory & KV", "PLE / Engram mode", p.ple_mode || "–"],
+    ["Memory & KV", "VRAM reserve", p.vram_reserve_mib != null ? `${fmt(p.vram_reserve_mib)} MiB` : "default"],
+    ["Memory & KV", "Conv cache (RAM / disk)", `${p.conv_cache_mib != null ? `${fmt(p.conv_cache_mib)} MiB` : "off"} / ${p.conv_cache_disk_mib != null ? `${fmt(p.conv_cache_disk_mib)} MiB` : "off"}`],
+    ["Memory & KV", "Shared prefix budget", p.shared_prefix_mib != null ? `${fmt(p.shared_prefix_mib)} MiB` : "off"],
+    ["Batch & Spec", "Parallel / batch slots", p.batch != null ? fmt(p.batch) : "1"],
+    ["Batch & Spec", "Batch MTP / draft head", `${p.batch_mtp || "default"}${p.draft_head_q4 ? " · q4 head" : ""}${p.draft_vocab ? " · vocab file" : ""}`],
+    ["Batch & Spec", "Stage ring / next", `${p.stage_ring || "–"} / ${p.stage_next || "–"}`],
+    ["Batch & Spec", "Threads / snap dtype", `${p.threads != null ? fmt(p.threads) : "auto"} / ${p.snap_dtype || "default"}`],
+  ];
+  for (const f of (Array.isArray(p.env_flags) ? p.env_flags : [])) {
+    rows.push(["Env Flag", f.name, f.value + (f.advisory ? ` (${f.advisory})` : "")]);
+  }
+  wrap.innerHTML = `<table class="st-table"><thead><tr><th>Group</th><th>Setting</th><th>Value</th></tr></thead><tbody>` +
+    rows.map(([g, k, v]) => `<tr><td class="muted small">${safe(g)}</td><td><code>${safe(k)}</code></td><td class="small">${safe(v)}</td></tr>`).join("") +
+    `</tbody></table>`;
+}
+
+function renderItl(itl) {
+  lastItl = itl || null;
+  const meta = $("itl-meta");
+  if (!itl || !itl.count) {
+    if (meta) meta.textContent = "Waiting for streaming tokens…";
+    if ($("sp-itl")) spark("sp-itl", []);
+    return;
+  }
+  if ($("sp-itl")) spark("sp-itl", itl.recent_ms || []);
+  if (meta) meta.textContent = `p50 ${fmt(itl.p50_ms, 1)} ms · p95 ${fmt(itl.p95_ms, 1)} ms · p99 ${fmt(itl.p99_ms, 1)} ms (${fmt(itl.count)} tokens)`;
+  renderWhiskerChart();
+}
+
+function renderWhiskerChart() {
+  const el = $("ops-whisker");
+  if (!el) return;
+  const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
+  const ttft = parsePromHistogram(lastPromText, "vllm:time_to_first_token_seconds");
+  const e2e = parsePromHistogram(lastPromText, "vllm:e2e_request_latency_seconds");
+  const itlProm = parsePromHistogram(lastPromText, "vllm:inter_token_latency_seconds");
+  const items = [];
+  if (ttft) items.push({label: "TTFT", p50: ttft.p50 * 1000, p95: ttft.p95 * 1000, p99: null, max: ttft.p95 * 1000, unit: "ms"});
+  if (lastItl && lastItl.count > 0) {
+    items.push({label: "ITL (true)", p50: lastItl.p50_ms, p95: lastItl.p95_ms, p99: lastItl.p99_ms, max: lastItl.max_ms || lastItl.p99_ms, unit: "ms"});
+  } else if (itlProm) {
+    items.push({label: "ITL (avg)", p50: itlProm.p50 * 1000, p95: itlProm.p95 * 1000, p99: null, max: itlProm.p95 * 1000, unit: "ms"});
+  }
+  if (e2e) items.push({label: "E2E", p50: e2e.p50, p95: e2e.p95, p99: null, max: e2e.p95, unit: "s"});
+  if (!items.length) {
+    el.innerHTML = `<span class="muted small">Complete a request to see latency range bars.</span>`;
+    return;
+  }
+  el.innerHTML = `<div class="whisker-list">` + items.map((it) => {
+    const scale = Math.max(it.max || it.p99 || it.p95 || it.p50 || 1, 0.001) * 1.1;
+    const x = (v) => Math.max(2, Math.min(98, (v / scale) * 96 + 2));
+    const x50 = x(it.p50), x95 = x(it.p95), x99 = it.p99 != null ? x(it.p99) : null;
+    const d = it.unit === "s" ? 2 : 1;
+    return `<div class="whisker-row"><span class="whisker-label">${safe(it.label)}</span>` +
+      `<svg class="whisker-svg" viewBox="0 0 100 20" preserveAspectRatio="none">` +
+      `<line x1="2" y1="10" x2="98" y2="10" stroke="var(--st-line)" stroke-width="2" stroke-linecap="round"/>` +
+      `<line x1="${x50.toFixed(1)}" y1="10" x2="${x95.toFixed(1)}" y2="10" stroke="var(--st-info)" stroke-width="5" stroke-linecap="round"/>` +
+      (x99 != null ? `<line x1="${x99.toFixed(1)}" y1="4" x2="${x99.toFixed(1)}" y2="16" stroke="var(--st-warn)" stroke-width="2"/>` : "") +
+      `<circle cx="${x50.toFixed(1)}" cy="10" r="3.5" fill="var(--st-accent)"/></svg>` +
+      `<span class="whisker-meta">${fmt(it.p50, d)} / ${fmt(it.p95, d)} ${safe(it.unit)}</span></div>`;
+  }).join("") + `</div>`;
+}
+
+function renderMemoryBreakdown(mb) {
+  const card = $("mem-card");
+  if (!card) return;
+  card.hidden = !mb;
+  if (!mb) return;
+  const v = mb.vram || {}, r = mb.ram || {}, d = mb.disk || {}, ex = mb.experts || {};
+  const exactBadge = $("mem-exact-badge");
+  if (exactBadge) exactBadge.hidden = !v.exact_engine_breakdown;
+  const vramRows = [
+    ["Total used", v.gpu_used_bytes != null ? `${gb(v.gpu_used_bytes)} / ${v.gpu_total_bytes != null ? `${gb(v.gpu_total_bytes, 0)} GB` : "–"}` : null],
+    ["Engine buffers", v.engine_vram_used_bytes > 0 ? `${gb(v.engine_vram_used_bytes)} GB` : null],
+    ["Expert cache", v.expert_cache_bytes != null ? `${gb(v.expert_cache_bytes)} GB${v.expert_slots ? ` (${fmt(v.expert_slots)} slots)` : ""}` : null],
+    ["KV cache (mapped)", v.kv_mapped_bytes != null ? `${gb(v.kv_mapped_bytes)} GB${v.kv_quant ? ` (${v.kv_quant})` : ""}` : (v.kv_quant ? `${v.kv_quant}${v.kv_resident_tokens ? ` · ${fmt(v.kv_resident_tokens)} tok` : ""}` : null)],
+    ["VPool", v.vpool_bytes > 0 ? `${gb(v.vpool_bytes)} GB` : null],
+    ["Stage / scratch", v.scratch_buffers_bytes > 0 ? `${gb(v.scratch_buffers_bytes)} GB` : null],
+    ["DMTP / draft", v.draft_bytes > 0 ? `${gb(v.draft_bytes)} GB` : null],
+    [v.exact_engine_breakdown ? "Weights / other" : "Other / model / KV", (v.exact_engine_breakdown ? v.residual_vram_bytes : v.other_vram_bytes) != null ? `${gb(v.exact_engine_breakdown ? v.residual_vram_bytes : v.other_vram_bytes)} GB` : null],
+    ["Engine free", v.vram_free_bytes != null ? `${gb(v.vram_free_bytes)} GB` : null],
+  ];
+  const ramRows = [
+    ["System RAM", r.system_total_bytes != null ? `${gb(r.system_used_bytes)} / ${gb(r.system_total_bytes, 0)} GB` : null],
+    ["Engine RSS", r.engine_rss_bytes != null ? `${gb(r.engine_rss_bytes)} GB` : null],
+    ["PLE / Engram mode", r.ple_mode || null],
+    ["Vision encoder", r.vision_alive
+      ? `${r.vision_rss_bytes != null ? `${gb(r.vision_rss_bytes)} GB RSS` : "running"}${r.vision_device ? ` (${r.vision_device.toUpperCase()})` : ""}`
+      : (r.vision_elastic_mib ? `idle (elastic ${fmt(r.vision_elastic_mib)} MiB)` : null)],
+    ["Conversation cache", r.conversation_cache_bytes != null ? `${gb(r.conversation_cache_bytes)} / ${gb(r.conversation_cache_budget_bytes)} GB` : null],
+  ];
+  const diskItems = Array.isArray(d.items) ? d.items : [];
+  const diskRows = diskItems.length
+    ? diskItems.map((it) => [it.label || it.key, `${gb(it.bytes)} GB`])
+    : [["Files", "no configured paths found"]];
+  if (d.conv_cache_quota_bytes > 0) {
+    diskRows.push(["Conv disk cache", `${gb(d.conv_cache_used_bytes || 0)} / ${gb(d.conv_cache_quota_bytes, 0)} GB${d.conv_cache_files ? ` (${fmt(d.conv_cache_files)} files)` : ""}`]);
+  }
+  facts($("mem-vram"), vramRows);
+  facts($("mem-ram"), ramRows);
+  facts($("mem-disk"), diskRows);
+  if (typeof renderTierFlow === "function") renderTierFlow(mb);
+  if (typeof renderDiskTable === "function") renderDiskTable(d);
+  if (typeof renderProfile === "function") renderProfile(mb.profile);
+
+  const barsEl = $("mem-bars");
+  if (barsEl) {
+    const blocks = [];
+    if (v.gpu_total_bytes > 0) {
+      const expB = Math.max(0, v.expert_cache_bytes || 0);
+      if (v.exact_engine_breakdown) {
+        const kvB = Math.max(0, v.kv_mapped_bytes || 0);
+        const bufB = Math.max(0, (v.scratch_buffers_bytes || 0) + (v.vpool_bytes || 0) + (v.draft_bytes || 0));
+        const resB = Math.max(0, v.residual_vram_bytes || 0);
+        const freeB = Math.max(0, v.gpu_total_bytes - expB - kvB - bufB - resB);
+        blocks.push(renderStackedBar("VRAM — Exact engine placement", `${gb(v.gpu_used_bytes || 0)} / ${gb(v.gpu_total_bytes, 0)} GB`, v.gpu_total_bytes, [
+          {label: "Expert cache", val: expB, text: `${gb(expB)} GB`, cls: "experts"},
+          {label: "KV cache", val: kvB, text: `${gb(kvB)} GB`, cls: "kv"},
+          {label: "Buffers / draft", val: bufB, text: `${gb(bufB)} GB`, cls: "buffers"},
+          {label: "Weights / other", val: resB, text: `${gb(resB)} GB`, cls: "other-vram"},
+          {label: "Free", val: freeB, text: `${gb(freeB)} GB`, cls: "free"},
+        ]));
+      } else {
+        const otherB = Math.max(0, v.other_vram_bytes != null ? v.other_vram_bytes : Math.max(0, (v.gpu_used_bytes || 0) - expB));
+        const freeB = Math.max(0, v.gpu_total_bytes - expB - otherB);
+        blocks.push(renderStackedBar("VRAM — What's loaded on GPU", `${gb(v.gpu_used_bytes || 0)} / ${gb(v.gpu_total_bytes, 0)} GB`, v.gpu_total_bytes, [
+          {label: "Expert cache", val: expB, text: `${gb(expB)} GB`, cls: "experts"},
+          {label: "Model / KV / buffers", val: otherB, text: `${gb(otherB)} GB`, cls: "other-vram"},
+          {label: "Free", val: freeB, text: `${gb(freeB)} GB`, cls: "free"},
+        ]));
+      }
+    }
+    if (r.system_total_bytes > 0) {
+      const engB = Math.max(0, r.engine_rss_bytes || 0);
+      const visB = Math.max(0, r.vision_rss_bytes || 0);
+      const ccB = Math.max(0, r.conversation_cache_bytes || 0);
+      const sysB = Math.max(0, (r.system_used_bytes || 0) - engB - visB - ccB);
+      const freeB = Math.max(0, r.system_total_bytes - (engB + visB + ccB + sysB));
+      blocks.push(renderStackedBar("RAM — What's loaded / offloaded", `${gb(r.system_used_bytes || 0)} / ${gb(r.system_total_bytes, 0)} GB`, r.system_total_bytes, [
+        {label: "Engine RSS", val: engB, text: `${gb(engB)} GB`, cls: "engine-ram"},
+        {label: "Vision (mmproj)", val: visB, text: `${gb(visB)} GB`, cls: "vision"},
+        {label: "Conv cache", val: ccB, text: `${gb(ccB)} GB`, cls: "conv"},
+        {label: "OS / other apps", val: sysB, text: `${gb(sysB)} GB`, cls: "sys"},
+        {label: "Free", val: freeB, text: `${gb(freeB)} GB`, cls: "free"},
+      ]));
+    }
+    if (ex.total > 0 && ex.vram != null) {
+      const off = Math.max(0, ex.offloaded != null ? ex.offloaded : (ex.total - ex.vram));
+      const right = `${fmt(ex.vram)} / ${fmt(ex.total)} in VRAM${ex.cpu_threads ? ` · ${fmt(ex.cpu_threads)} CPU threads` : ""}`;
+      blocks.push(renderStackedBar("Expert residency — GPU vs. RAM/CPU", right, ex.total, [
+        {label: "In VRAM", val: ex.vram, text: fmt(ex.vram), cls: "experts"},
+        {label: "Offloaded (RAM/CPU)", val: off, text: fmt(off), cls: "engine-ram"},
+      ]));
+    }
+    const diskQuota = Math.max(0, d.conv_cache_quota_bytes || 0);
+    const diskTotal = (d.total_bytes || 0) + diskQuota;
+    if (diskTotal > 0) {
+      const clsMap = {model: "model", ple: "ple", mmproj: "vision", draft: "draft", draft_vocab: "buffers", ngram: "ngram", expert_profile: "sys", shared_prefix: "conv"};
+      const dParts = diskItems.map((it) => ({
+        label: it.label || it.key,
+        val: Math.max(0, it.bytes || 0),
+        text: `${gb(it.bytes)} GB`,
+        cls: clsMap[it.key] || "sys",
+      }));
+      if (diskQuota > 0) {
+        dParts.push({label: "Conv disk cache quota", val: diskQuota, text: `${gb(diskQuota, 0)} GB`, cls: "conv"});
+      }
+      blocks.push(renderStackedBar("Disk — Model files & cache quota", `${gb(d.total_bytes || 0)} GB files${diskQuota ? ` + ${gb(diskQuota, 0)} GB quota` : ""}`, diskTotal, dParts));
+    }
+    barsEl.innerHTML = blocks.join("");
+  }
+
+  const sum = $("mem-sum");
+  if (sum) sum.textContent = d.total_bytes ? `${gb(d.total_bytes)} GB on disk` : "";
 }
 
 function renderSwap(hw) {
@@ -963,6 +1297,12 @@ document.addEventListener("click", (e) => {
   if (b) copyText(b.dataset.copy, b);
 });
 $("req-all").addEventListener("click", () => { reqShowAll = !reqShowAll; if (lastMetrics) render(lastMetrics); });
+if ($("bottleneck-more")) {
+  $("bottleneck-more").addEventListener("click", () => {
+    bottleneckDetailsOpen = !bottleneckDetailsOpen;
+    if (lastMetrics) renderBottleneck(lastMetrics.bottleneck);
+  });
+}
 
 // ------------------------------------------------------------------ TTRACE Bottlenecks (GET /v1/trace, #ttrace)
 const TTRACE_STALL_MS = 1500;
@@ -1401,6 +1741,250 @@ if ($("ttrace-tabs")) {
 if ($("api-key")) {
   $("api-key").addEventListener("change", () => {
     if (ttraceOpen && tab === "monitor") loadTtrace();
+    if (tab === "monitor") loadOps();
+    if (logOpen && tab === "monitor") loadLog();
+  });
+}
+
+// ------------------------------------------------------------------ Latency, Queue & Topology (GET /v1/telemetry, GET /metrics?format=prometheus)
+const OPS_POLL_MS = 3000;
+let opsTimer = null, opsInflight = false, lastTelemetry = null, lastPromText = null;
+
+function stopOpsTimer() {
+  clearTimeout(opsTimer);
+  opsTimer = null;
+}
+function scheduleOps(immediate = false) {
+  stopOpsTimer();
+  if (tab !== "monitor") return;
+  if (immediate) { loadOps(); return; }
+  opsTimer = setTimeout(loadOps, OPS_POLL_MS);
+}
+
+function parsePromHistogram(text, metricName) {
+  if (!text) return null;
+  const buckets = [];
+  let sum = 0, count = 0;
+  const prefix = metricName + "_";
+  for (const line of text.split("\n")) {
+    if (!line || line[0] === "#" || !line.startsWith(prefix)) continue;
+    const sp = line.lastIndexOf(" ");
+    if (sp < 0) continue;
+    const val = Number(line.slice(sp + 1));
+    if (!Number.isFinite(val)) continue;
+    if (line.startsWith(metricName + "_sum{")) sum = val;
+    else if (line.startsWith(metricName + "_count{")) count = val;
+    else if (line.startsWith(metricName + "_bucket{")) {
+      const m = line.match(/le="([^"]+)"/);
+      if (m) buckets.push({le: m[1] === "+Inf" ? Infinity : Number(m[1]), c: val});
+    }
+  }
+  if (!count || !buckets.length) return null;
+  buckets.sort((a, b) => a.le - b.le);
+  const quantile = (q) => {
+    const target = count * q;
+    let prevC = 0, prevLe = 0;
+    for (const b of buckets) {
+      if (b.c >= target) {
+        if (!Number.isFinite(b.le)) return prevLe;
+        const span = Math.max(1, b.c - prevC);
+        return prevLe + ((target - prevC) / span) * (b.le - prevLe);
+      }
+      prevC = b.c;
+      if (Number.isFinite(b.le)) prevLe = b.le;
+    }
+    return prevLe;
+  };
+  return {count, mean: sum / count, p50: quantile(0.5), p95: quantile(0.95)};
+}
+
+function parsePromScalar(text, metricName) {
+  if (!text) return null;
+  for (const line of text.split("\n")) {
+    if (!line || line[0] === "#" || !line.startsWith(metricName + "{")) continue;
+    const sp = line.lastIndexOf(" ");
+    if (sp < 0) continue;
+    const val = Number(line.slice(sp + 1));
+    if (Number.isFinite(val)) return val;
+  }
+  return null;
+}
+
+function fmtDurMs(s) {
+  if (s == null || !Number.isFinite(s)) return "–";
+  return s < 1 ? `${fmt(s * 1000, 0)} ms` : `${fmt(s, 2)} s`;
+}
+
+function renderOps() {
+  const card = $("ops-card");
+  if (!card) return;
+  const show = Boolean(lastTelemetry || lastPromText);
+  card.hidden = !show;
+  if (!show) return;
+
+  const ttft = parsePromHistogram(lastPromText, "vllm:time_to_first_token_seconds");
+  const itl = parsePromHistogram(lastPromText, "vllm:inter_token_latency_seconds");
+  const e2e = parsePromHistogram(lastPromText, "vllm:e2e_request_latency_seconds");
+  const draftsOff = parsePromScalar(lastPromText, "vllm:spec_decode_num_draft_tokens_total");
+  const draftsAcc = parsePromScalar(lastPromText, "vllm:spec_decode_num_accepted_tokens_total");
+  const latRows = [
+    ["TTFT p50 / p95", ttft ? `${fmtDurMs(ttft.p50)} / ${fmtDurMs(ttft.p95)}` : null],
+    ["TTFT mean", ttft ? `${fmtDurMs(ttft.mean)} (${fmt(ttft.count)} req)` : null],
+    ["ITL p50 / p95", itl ? `${fmtDurMs(itl.p50)} / ${fmtDurMs(itl.p95)}` : null],
+    ["E2E p50 / p95", e2e ? `${fmtDurMs(e2e.p50)} / ${fmtDurMs(e2e.p95)}` : null],
+    ["Spec accept", draftsOff > 0 ? `${fmt((100 * (draftsAcc || 0)) / draftsOff, 1)}% (${fmt(draftsAcc || 0)}/${fmt(draftsOff)})` : null],
+  ];
+  facts($("ops-lat"), latRows.some((r) => r[1] != null) ? latRows : [["Status", "no completed requests yet"]]);
+
+  const inst = (lastTelemetry && lastTelemetry.instance) || {};
+  const w = (lastTelemetry && lastTelemetry.work) || {};
+  const topo = (lastTelemetry && lastTelemetry.topology) || {};
+  const queueRows = [
+    ["Instance state", inst.state || null],
+    ["Slots (eff / req)", w.slots_effective != null ? `${fmt(w.slots_effective)} / ${fmt(w.slots_requested ?? w.slots_effective)}` : null],
+    ["Active / queued", w.active != null ? `${fmt(w.active)} active · ${fmt(w.queued || 0)} queued` : null],
+    ["Oldest queue wait", w.oldest_queue_s > 0 ? `${fmt(w.oldest_queue_s, 1)} s` : null],
+    ["Queue timeouts", w.queue_timeouts ? fmt(w.queue_timeouts) : "0"],
+    ["Client disconnects", w.client_disconnect_cancels ? fmt(w.client_disconnect_cancels) : "0"],
+    ["Admission rejected", w.admission_rejected ? fmt(w.admission_rejected) : (w.admission_limit != null ? `0 (limit ${fmt(w.admission_limit)})` : "0")],
+  ];
+  facts($("ops-queue"), queueRows);
+
+  const stages = Array.isArray(topo.stages) ? topo.stages : [];
+  const devStr = Array.isArray(topo.selected_devices) && topo.selected_devices.length
+    ? topo.selected_devices.map((i) => `GPU ${i}`).join(", ") : null;
+  const stageStr = stages.length
+    ? stages.map((s) => `GPU ${s.device_index ?? s.engine_ordinal}: L${s.start ?? "?"}-${s.end ?? "?"}`).join(" · ")
+    : null;
+  const topoRows = [
+    ["Mode", topo.mode || null],
+    ["Devices", devStr],
+    ["Split config", topo.configured_split || null],
+    ["Stages", stageStr],
+    ["Placement", (lastTelemetry && lastTelemetry.quality && lastTelemetry.quality.placement) || null],
+  ];
+  facts($("ops-topo"), topoRows);
+
+  const sum = $("ops-sum");
+  if (sum) sum.textContent = inst.id ? `instance ${String(inst.id).slice(0, 8)}` : "";
+  if (typeof renderWhiskerChart === "function") renderWhiskerChart();
+}
+
+async function loadOps() {
+  if (tab !== "monitor" || opsInflight) return;
+  opsInflight = true;
+  stopOpsTimer();
+  try {
+    const [tr, pr] = await Promise.allSettled([
+      fetch("v1/telemetry", {headers: headers()}),
+      fetch("metrics?format=prometheus", {headers: headers()}),
+    ]);
+    if (tr.status === "fulfilled" && tr.value.ok) lastTelemetry = await tr.value.json();
+    if (pr.status === "fulfilled" && pr.value.ok) lastPromText = await pr.value.text();
+    renderOps();
+  } catch (e) { /* keep last snapshot */ } finally {
+    opsInflight = false;
+    if (tab === "monitor") opsTimer = setTimeout(loadOps, OPS_POLL_MS);
+  }
+}
+
+// ------------------------------------------------------------------ Engine log tail (GET /api/logs)
+const LOG_POLL_MS = 3000;
+let logOpen = false, logAuto = true, logTimer = null, logInflight = false, lastLog = null, logErr = null;
+
+function stopLogTimer() {
+  clearTimeout(logTimer);
+  logTimer = null;
+}
+function scheduleLog(immediate = false) {
+  stopLogTimer();
+  if (!logOpen || tab !== "monitor") return;
+  if (immediate) { loadLog(); return; }
+  if (logAuto) logTimer = setTimeout(loadLog, LOG_POLL_MS);
+}
+function setLogOpen(open) {
+  const card = $("log-card"), body = $("log-body"), toggle = $("log-toggle"), actions = $("log-actions");
+  if (!card || !body || !toggle) return;
+  logOpen = Boolean(open);
+  card.dataset.open = String(logOpen);
+  toggle.setAttribute("aria-expanded", String(logOpen));
+  body.hidden = !logOpen;
+  if (actions) actions.hidden = !logOpen;
+  if (logOpen) loadLog();
+  else stopLogTimer();
+}
+function renderLog() {
+  const meta = $("log-meta"), notice = $("log-notice"), pre = $("log-pre");
+  if (!meta || !notice || !pre) return;
+  if (logErr) {
+    meta.textContent = "Unavailable";
+    notice.hidden = false;
+    notice.dataset.tone = "warn";
+    notice.textContent = logErr;
+    pre.hidden = true;
+    return;
+  }
+  if (!lastLog) return;
+  if (!lastLog.available) {
+    meta.textContent = "No log file";
+    notice.hidden = false;
+    notice.dataset.tone = "warn";
+    notice.textContent = lastLog.error || "The engine is not writing to a log file.";
+    pre.hidden = true;
+    return;
+  }
+  notice.hidden = true;
+  pre.hidden = false;
+  const lines = Array.isArray(lastLog.lines) ? lastLog.lines : [];
+  meta.textContent = `${lastLog.path || "engine.log"} · ${lines.length} lines${lastLog.truncated ? " (tail)" : ""}`;
+  const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+  pre.textContent = lines.join("\n");
+  if (atBottom) pre.scrollTop = pre.scrollHeight;
+}
+async function loadLog() {
+  if (!logOpen || tab !== "monitor" || logInflight) return;
+  logInflight = true;
+  stopLogTimer();
+  try {
+    const r = await fetch("api/logs?lines=120", {headers: headers()});
+    if (r.status === 404) {
+      logErr = "Restart the server to enable /api/logs tailing.";
+      lastLog = null;
+    } else if (r.status === 401) {
+      logErr = "API key required to read /api/logs — enter your key under About \u2192 Settings.";
+      lastLog = null;
+    } else if (!r.ok) {
+      logErr = `Failed to load /api/logs (HTTP ${r.status}).`;
+    } else {
+      lastLog = await r.json();
+      logErr = null;
+    }
+  } catch (e) {
+    logErr = "Could not reach /api/logs.";
+  } finally {
+    logInflight = false;
+    renderLog();
+    if (logOpen && tab === "monitor" && logAuto && !logErr) {
+      logTimer = setTimeout(loadLog, LOG_POLL_MS);
+    }
+  }
+}
+if ($("log-toggle")) $("log-toggle").addEventListener("click", () => setLogOpen(!logOpen));
+if ($("profile-toggle")) {
+  $("profile-toggle").addEventListener("click", () => {
+    profileOpen = !profileOpen;
+    const card = $("profile-card"), body = $("profile-body"), toggle = $("profile-toggle");
+    if (card) card.dataset.open = String(profileOpen);
+    if (body) body.hidden = !profileOpen;
+    if (toggle) toggle.setAttribute("aria-expanded", String(profileOpen));
+  });
+}
+if ($("log-refresh")) $("log-refresh").addEventListener("click", () => loadLog());
+if ($("log-copy")) $("log-copy").addEventListener("click", () => { if ($("log-pre")) copyText($("log-pre").textContent, null); });
+if ($("log-auto")) {
+  $("log-auto").addEventListener("change", (e) => {
+    logAuto = Boolean(e.target.checked);
+    if (logAuto) scheduleLog(false); else stopLogTimer();
   });
 }
 

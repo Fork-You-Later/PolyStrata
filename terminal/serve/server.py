@@ -949,6 +949,7 @@ from serve import runconfig  # noqa: E402
 from serve import models as registry  # noqa: E402
 from serve.model_gate import Cancelled, ModelGate  # noqa: E402
 from serve import expert_heat  # noqa: E402
+from serve import memory_breakdown  # noqa: E402
 from serve import commit_limit  # noqa: E402
 from serve import oomd_pacer  # noqa: E402
 from serve import lastrun  # noqa: E402
@@ -4761,6 +4762,7 @@ class StrataEngine:
         held = NO_LINE                               # a line read while looking for a token's LP line
         lines_q = self.lines if lines_q is None else lines_q   # #4451: the request's own engine's lines (a restart makes new ones)
         tracker = getattr(cancel, "_strata_progress", None)
+        _prev_tok_perf = None
 
         def send_stop():
             if lines_q is self.lines:               # (a STOP to the engine that replaced this one would stop another request)
@@ -4802,6 +4804,10 @@ class StrataEngine:
                 cancel._strata_decision.accept(line)
                 continue
             if line.startswith("T "):
+                now_perf = time.perf_counter()
+                if _prev_tok_perf is not None:
+                    memory_breakdown.LIVE_ITL.observe_ms((now_perf - _prev_tok_perf) * 1000.0)
+                _prev_tok_perf = now_perf
                 cur_phase = "decode"
                 if tracker is not None:
                     tracker.close()
@@ -15864,8 +15870,24 @@ class Service:
         static = dict(tel["static"])
         if self.server_ip:                                # About > This PC: the PC's real network IP (no port)
             static["server_ip"] = self.server_ip
+        cc_view = conversation_cache_view(engine, hist, totals, parked)
+        try:
+            cfg = runconfig.load(self.config_path) if self.config_path else None
+        except (OSError, ValueError):
+            cfg = None
+        mem_bd = memory_breakdown.build_breakdown(
+            engine_info=engine,
+            hardware=tel["now"],
+            conversation_cache=cc_view,
+            engine_obj=self.engine,
+            vision_obj=self.vision,
+            cfg=cfg,
+            config_path=self.config_path,
+        )
         return {"engine": engine, "live": live, "requests": hist[::-1][:None if all_requests else 12],
-                "conversation_cache": conversation_cache_view(engine, hist, totals, parked),
+                "conversation_cache": cc_view,
+                "memory_breakdown": mem_bd,
+                "itl": memory_breakdown.LIVE_ITL.snapshot(),
                 "requests_kept": len(hist), "totals": totals, "hardware": tel["now"],
                 "hardware_static": static, "history": tel["history"],
                 "bottleneck": diagnose_bottleneck(live, tel["now"], engine), "time": now}
@@ -22099,6 +22121,58 @@ def make_handler(svc: Service):
                     except (OSError, ValueError):
                         cfg = None
                     self._json(*expert_heat.view(cfg))
+                return
+            if path == "/api/logs":
+                if self._authorized():
+                    qs = parse_qs(urlsplit(self.path).query)
+                    try:
+                        want = int((qs.get("lines") or ["120"])[0])
+                    except (TypeError, ValueError):
+                        want = 120
+                    want = max(1, min(want, 400))
+                    log_path = getattr(svc.engine, "log_path", None)
+                    if not log_path:
+                        self._json(200, {"available": False, "path": None, "size_bytes": 0, "truncated": False, "lines": []})
+                        return
+                    try:
+                        p = Path(log_path)
+                        size = p.stat().st_size
+                        max_bytes = 65536
+                        truncated = size > max_bytes
+                        with p.open("rb") as f:
+                            if truncated:
+                                f.seek(size - max_bytes)
+                            raw = f.read(max_bytes)
+                        text = raw.decode("utf-8", errors="replace")
+                        all_lines = text.splitlines()
+                        if truncated and all_lines:
+                            all_lines = all_lines[1:]
+                        self._json(200, {
+                            "available": True,
+                            "path": p.name,
+                            "size_bytes": size,
+                            "truncated": truncated or len(all_lines) > want,
+                            "lines": all_lines[-want:],
+                        })
+                    except OSError as exc:
+                        self._json(200, {"available": False, "path": str(log_path), "size_bytes": 0,
+                                         "truncated": False, "lines": [], "error": str(exc)})
+                return
+            if path == "/api/export":
+                if self._authorized():
+                    qs = parse_qs(urlsplit(self.path).query)
+                    fmt = ((qs.get("format") or ["json"])[0] or "json").lower()
+                    snap = svc.metrics(all_requests=True)
+                    if fmt == "csv":
+                        body = memory_breakdown.format_requests_csv(snap.get("requests") or []).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/csv; charset=utf-8")
+                        self.send_header("Content-Disposition", 'attachment; filename="polystrata-requests.csv"')
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                    else:
+                        self._json(200, snap)
                 return
             if path == "/settings":
                 if self._authorized():

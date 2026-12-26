@@ -12936,6 +12936,25 @@ Engine::StateArenaTelemetry Engine::state_arena_telemetry() const {
     return t;
 }
 
+VramBreakdown Engine::vram_breakdown() const {
+    VramBreakdown out{};
+    for (const Engine* e = this; e; e = e->next_.get()) {
+        out.experts += (uint64_t) e->expert_cache_bytes();
+        out.kv += (uint64_t) e->total_kv_mapped_bytes();
+        out.vpool += (uint64_t) e->vpool_bytes();
+        out.stage += (uint64_t) e->stage_map_.mapped;
+        out.carry += (uint64_t) e->carry_map_.mapped;
+        out.prompt += (uint64_t) e->prompt_map_.mapped;
+        out.work += (uint64_t) e->work_map_.mapped;
+#if !defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL)
+        out.agg += (uint64_t) e->cuda_agg_map_.mapped;
+#endif
+        out.dmtp += (uint64_t) e->pre_alloc_dmtp_bytes_;
+        out.screen += (uint64_t) e->pre_alloc_screen_bytes_;
+    }
+    return out;
+}
+
 std::string Engine::gpu_pci_bus_ids() const {
 #if defined(STRATA_USE_HIP) || (!defined(STRATA_GPU_METAL) && !defined(STRATA_GPU_SYCL))
     std::vector<std::string> seen;

@@ -89,7 +89,9 @@
         <div class="bottleneck-banner" id="bottleneck-banner" hidden data-severity="ok">
           <span class="bottleneck-banner__dot" aria-hidden="true"></span>
           <span class="bottleneck-banner__text" id="bottleneck-text"></span>
+          <button class="bottleneck-banner__more" id="bottleneck-more" type="button" aria-expanded="false" aria-controls="bottleneck-details" hidden>Details</button>
         </div>
+        <dl class="bottleneck-details" id="bottleneck-details" hidden></dl>
       </div>
 
       <div class="metrics" id="metrics">
@@ -131,7 +133,11 @@
         </div>
         <div class="st-card req-card">
           <div class="req-head"><div class="req-head-left"><span class="card-title">Recent requests</span><span class="st-badge req-avg" id="req-avg" hidden></span></div>
-            <button class="st-btn st-btn--secondary" id="req-all" hidden>Show all</button></div>
+            <div class="req-head-actions">
+              <a class="st-btn st-btn--secondary st-btn--compact" id="req-export-csv" href="api/export?format=csv" download="polystrata-requests.csv" title="Download request history as CSV">CSV</a>
+              <a class="st-btn st-btn--secondary st-btn--compact" id="req-export-json" href="api/export?format=json" download="polystrata-metrics.json" title="Download full metrics snapshot as JSON">JSON</a>
+              <button class="st-btn st-btn--secondary" id="req-all" hidden>Show all</button>
+            </div></div>
           <div class="table-wrap" id="req-wrap">
             <table class="st-table">
               <thead><tr><th>Time</th><th>Status</th><th class="num">Prompt</th><th class="num">Reused</th><th class="num">Output</th>
@@ -153,6 +159,101 @@
         </div>
         <dl class="facts" id="cc-facts"></dl>
         <p class="muted small cc-note" id="cc-note"></p>
+      </div>
+
+      <div class="st-card mem-card" id="mem-card" hidden>
+        <div class="req-head">
+          <div class="req-head-left">
+            <span class="card-title">Memory &amp; Placement Map</span>
+            <span class="st-badge st-badge--generating" id="mem-exact-badge" hidden>Exact engine map</span>
+          </div>
+          <span class="muted small" id="mem-sum"></span>
+        </div>
+        <div class="tier-flow" id="mem-flow" aria-label="Memory tier placement diagram"></div>
+        <div class="mem-bars" id="mem-bars"></div>
+        <div class="table-wrap" id="mem-disk-table-wrap" hidden></div>
+        <div class="mem-grid">
+          <div class="mem-col">
+            <div class="mem-col__title">VRAM</div>
+            <dl class="facts mem-facts" id="mem-vram"></dl>
+          </div>
+          <div class="mem-col">
+            <div class="mem-col__title">RAM</div>
+            <dl class="facts mem-facts" id="mem-ram"></dl>
+          </div>
+          <div class="mem-col">
+            <div class="mem-col__title">Disk &amp; Cache</div>
+            <dl class="facts mem-facts" id="mem-disk"></dl>
+          </div>
+        </div>
+        <p class="muted small mem-note" id="mem-note">Visual map of where models, PLE/engram tables, experts, vision encoder, and caches live across NVMe, RAM, and VRAM.</p>
+      </div>
+
+      <div class="st-card ops-card" id="ops-card" hidden>
+        <div class="req-head"><span class="card-title">Latency, Queue &amp; Topology</span><span class="muted small" id="ops-sum"></span></div>
+        <div class="ops-visuals">
+          <div class="mem-col ops-whisker-box">
+            <div class="mem-col__title">Latency Distribution (p50 · p95 · p99)</div>
+            <div id="ops-whisker"></div>
+          </div>
+          <div class="mem-col ops-itl-box">
+            <div class="mem-col__title">True Inter-Token Latency (last 60 tokens)</div>
+            <svg class="st-metric__spark itl-spark" id="sp-itl" viewBox="0 0 100 32" preserveAspectRatio="none">
+              <path class="area" fill="currentColor" opacity=".14"/>
+              <path class="line" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+            </svg>
+            <span class="muted small" id="itl-meta">Waiting for streaming tokens&hellip;</span>
+          </div>
+        </div>
+        <div class="mem-grid">
+          <div class="mem-col">
+            <div class="mem-col__title">Latency Summary</div>
+            <dl class="facts mem-facts" id="ops-lat"></dl>
+          </div>
+          <div class="mem-col">
+            <div class="mem-col__title">Queue &amp; Admission</div>
+            <dl class="facts mem-facts" id="ops-queue"></dl>
+          </div>
+          <div class="mem-col">
+            <div class="mem-col__title">Topology</div>
+            <dl class="facts mem-facts" id="ops-topo"></dl>
+          </div>
+        </div>
+        <p class="muted small mem-note" id="ops-note">True ITL is measured per token on the streaming reader (p50/p95/p99 over last 4,096 tokens, zero engine overhead). TTFT &amp; E2E come from Prometheus histogram buckets.</p>
+      </div>
+
+      <div class="st-card ttrace-card" id="profile-card" data-open="false" hidden>
+        <div class="ttrace-head">
+          <button class="ttrace-toggle" id="profile-toggle" type="button" aria-expanded="false" aria-controls="profile-body">
+            <span class="ttrace-chev" aria-hidden="true">&#9656;</span>
+            <span class="card-title">Active Profile &amp; Flags</span>
+            <span class="st-badge st-badge--queued" id="profile-adv-badge" hidden></span>
+            <span class="muted small ttrace-meta" id="profile-meta">Click to inspect engine args &amp; env flags</span>
+          </button>
+        </div>
+        <div class="ttrace-body" id="profile-body" hidden>
+          <div class="profile-advisories" id="profile-advisories" hidden></div>
+          <div class="table-wrap" id="profile-table-wrap"></div>
+        </div>
+      </div>
+
+      <div class="st-card ttrace-card" id="log-card" data-open="false">
+        <div class="ttrace-head">
+          <button class="ttrace-toggle" id="log-toggle" type="button" aria-expanded="false" aria-controls="log-body">
+            <span class="ttrace-chev" aria-hidden="true">&#9656;</span>
+            <span class="card-title">Engine log</span>
+            <span class="muted small ttrace-meta" id="log-meta">Click to tail recent engine output</span>
+          </button>
+          <div class="ttrace-actions" id="log-actions" hidden>
+            <label class="ttrace-auto small muted"><input type="checkbox" id="log-auto" checked> Auto (3s)</label>
+            <button class="st-btn st-btn--secondary" id="log-copy" type="button">Copy</button>
+            <button class="st-btn st-btn--secondary" id="log-refresh" type="button">Refresh</button>
+          </div>
+        </div>
+        <div class="ttrace-body" id="log-body" hidden>
+          <div class="ttrace-notice" id="log-notice" hidden></div>
+          <pre class="log-pre" id="log-pre"></pre>
+        </div>
       </div>
 
       <div class="st-card ttrace-card" id="ttrace" data-open="false">
