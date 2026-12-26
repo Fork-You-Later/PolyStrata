@@ -153,7 +153,7 @@ class MemoryBreakdownTests(unittest.TestCase):
         app_js = (WEB / "app.js").read_text(encoding="utf-8")
         src = "\n".join([
             function_source(app_js, "decodeThrottleReasons"),
-            function_source(app_js, "renderStackedBar"),
+            function_source(app_js, "renderTierCol"),
             function_source(app_js, "renderMemoryBreakdown"),
         ])
         script = f"""
@@ -178,9 +178,7 @@ console.log(JSON.stringify({{ t0, t1, hidden: els["mem-card"].hidden, sum: els["
         self.assertEqual(data["t0"], [])
         self.assertEqual(data["t1"], ["SW power cap", "HW thermal"])
         self.assertFalse(data["hidden"])
-        self.assertEqual(data["sum"], "20.0 GB on disk")
-        disk_labels = [row[0] for row in data["captured"]["disk"]]
-        self.assertEqual(disk_labels, ["Model"])
+        self.assertEqual(data["sum"], "20.0 GB files on disk")
 
     def test_parse_engine_log_facts(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -201,7 +199,7 @@ console.log(JSON.stringify({{ t0, t1, hidden: els["mem-card"].hidden, sum: els["
     def test_ui_helpers_stacked_bars(self):
         app_js = (WEB / "app.js").read_text(encoding="utf-8")
         src = "\n".join([
-            function_source(app_js, "renderStackedBar"),
+            function_source(app_js, "renderTierCol"),
             function_source(app_js, "renderMemoryBreakdown"),
         ])
         script = f"""
@@ -209,7 +207,6 @@ const els = {{}};
 const $ = (id) => (els[id] ||= {{ hidden: false, textContent: "", innerHTML: "" }});
 const fmt = (n, d = 0) => Number(n).toFixed(d);
 const gb = (b, d = 1) => (b / 1073741824).toFixed(d);
-const facts = () => {{}};
 {src}
 renderMemoryBreakdown({{
   vram: {{ gpu_used_bytes: 11 * 1073741824, gpu_total_bytes: 12 * 1073741824, expert_cache_bytes: 7 * 1073741824, other_vram_bytes: 4 * 1073741824 }},
@@ -217,14 +214,13 @@ renderMemoryBreakdown({{
   experts: {{ vram: 6680, total: 10496, offloaded: 3816, cpu_threads: 6 }},
   disk: {{ items: [{{ key: "model", label: "Model", bytes: 15 * 1073741824 }}], total_bytes: 15 * 1073741824, conv_cache_quota_bytes: 4 * 1073741824 }},
 }});
-console.log(els["mem-bars"].innerHTML);
+console.log(JSON.stringify({{ tiers: els["mem-tiers"].innerHTML, exp: els["mem-experts"].innerHTML }}));
 """
-        html = subprocess.check_output([NODE, "-e", script], text=True)
-        self.assertIn("VRAM — What&#39;s loaded on GPU", html)
-        self.assertIn("RAM — What&#39;s loaded / offloaded", html)
-        self.assertIn("Expert residency — GPU vs. RAM/CPU", html)
-        self.assertIn("Disk — Model files &amp; cache quota", html)
-        self.assertIn("6680 / 10496 in VRAM", html)
+        out = json.loads(subprocess.check_output([NODE, "-e", script], text=True))
+        self.assertIn("GPU VRAM", out["tiers"])
+        self.assertIn("System RAM", out["tiers"])
+        self.assertIn("NVMe Disk", out["tiers"])
+        self.assertIn("6680 in VRAM", out["exp"])
 
     def test_ple_gguf_and_draft_vocab_disk_tracking(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -258,14 +254,13 @@ console.log(els["mem-bars"].innerHTML);
             self.assertEqual(res["groups"][0]["tokens"], 20000)
             self.assertEqual(res["groups"][0]["row_bytes"], 576)
 
-    def test_profile_summary_and_advisories_and_secret_redaction(self):
+    def test_profile_summary_and_secret_redaction(self):
         cfg = {
             "display_name": "Swift Fast",
             "arch": "qwen4exp",
             "args": ["--kv", "nvfp4", "--kv-block-cache", "--ple-direct", "--vram-reserve-mib", "768", "--threads", "6"],
             "env": {
                 "STRATA_POLY_CUDA_MOE_Q3_OPT": "1",
-                "STRATA_POLY_LAZY_KV_COMPACT": "1",
                 "STRATA_RAM_KEEP_GIB": "4",
                 "STRATA_API_KEY": "should-never-appear",
             },
@@ -274,13 +269,10 @@ console.log(els["mem-bars"].innerHTML);
         self.assertEqual(p["kv_format"], "nvfp4")
         self.assertEqual(p["kv_block_cache"], "on")
         self.assertEqual(p["ple_mode"], "direct")
+        self.assertNotIn("advisories", p)
         flag_names = {f["name"] for f in p["env_flags"]}
         self.assertIn("STRATA_POLY_CUDA_MOE_Q3_OPT", flag_names)
         self.assertNotIn("STRATA_API_KEY", flag_names)
-        codes = {a["code"] for a in p["advisories"]}
-        self.assertIn("strata_poly_lazy_kv_compact", codes)
-        self.assertIn("ple_direct_no_file", codes)
-        self.assertIn("ram_keep_gib_conv_cache", codes)
 
     def test_build_breakdown_exact_engine_mem_fields(self):
         bd = memory_breakdown.build_breakdown(
@@ -327,10 +319,9 @@ console.log(els["mem-bars"].innerHTML);
         self.assertIn("r1", csv_text)
 
     @unittest.skipIf(NODE is None, "node not installed")
-    def test_ui_phase4_tier_flow_disk_table_profile_and_whisker(self):
+    def test_ui_phase4_disk_table_profile_and_whisker(self):
         app_js = (WEB / "app.js").read_text(encoding="utf-8")
         src = "\n".join([
-            function_source(app_js, "renderTierFlow"),
             function_source(app_js, "renderDiskTable"),
             function_source(app_js, "renderProfile"),
             function_source(app_js, "parsePromHistogram"),
@@ -344,32 +335,25 @@ const gb = (b, d = 1) => (b / 1073741824).toFixed(d);
 let lastPromText = 'vllm:time_to_first_token_seconds_bucket{{le="0.5"}} 5\\nvllm:time_to_first_token_seconds_bucket{{le="1.0"}} 10\\nvllm:time_to_first_token_seconds_sum 4.0\\nvllm:time_to_first_token_seconds_count 10';
 let lastItl = {{ count: 20, p50_ms: 12.5, p95_ms: 18.0, p99_ms: 25.0, max_ms: 30.0 }};
 {src}
-const mb = {{
-  vram: {{ gpu_used_bytes: 11 * 1073741824, gpu_total_bytes: 12 * 1073741824, expert_cache_bytes: 7 * 1073741824, kv_mapped_bytes: 1073741824, kv_quant: "nvfp4" }},
-  ram: {{ system_used_bytes: 18 * 1073741824, system_total_bytes: 48 * 1073741824, engine_rss_bytes: 7 * 1073741824, ple_mode: "mmap" }},
-  experts: {{ vram: 6680, total: 10496, offloaded: 3816 }},
-  disk: {{ items: [{{ key: "model", label: "Model", name: "m.gguf", bytes: 15 * 1073741824 }}], total_bytes: 15 * 1073741824, conv_cache_quota_bytes: 4 * 1073741824, conv_cache_used_bytes: 1073741824, conv_cache_groups: [{{ binds: "abc", files: 2, bytes: 1073741824, tokens: 4000 }}] }},
-  profile: {{ display_name: "Swift Fast", kv_format: "nvfp4", ple_mode: "mmap", batch: 1, env_flags: [{{ name: "STRATA_TEST", value: "1" }}], advisories: [{{ level: "warn", message: "test note" }}] }},
-}};
-renderTierFlow(mb);
-renderDiskTable(mb.disk);
-renderProfile(mb.profile);
+const disk = {{ items: [{{ key: "model", label: "Model", name: "m.gguf", bytes: 15 * 1073741824 }}], total_bytes: 15 * 1073741824, conv_cache_quota_bytes: 4 * 1073741824, conv_cache_used_bytes: 1073741824, conv_cache_groups: [{{ binds: "abc", files: 2, bytes: 1073741824, tokens: 4000 }}] }};
+const profile = {{ display_name: "Swift Fast", kv_format: "nvfp4", ple_mode: "mmap", batch: 1, env_flags: [{{ name: "STRATA_TEST", value: "1" }}] }};
+renderDiskTable(disk);
+renderProfile(profile);
 renderWhiskerChart();
 console.log(JSON.stringify({{
-  flow: els["mem-flow"].innerHTML,
   disk: els["mem-disk-table-wrap"].innerHTML,
   prof: els["profile-table-wrap"].innerHTML,
-  badge: els["profile-adv-badge"].textContent,
+  chips: els["profile-chips"].innerHTML,
+  kpis: els["ops-kpis"].innerHTML,
   whisker: els["ops-whisker"].innerHTML,
 }}));
 """
         out = subprocess.check_output([NODE, "-e", script], text=True)
         data = json.loads(out)
-        self.assertIn("NVMe Disk", data["flow"])
-        self.assertIn("GPU VRAM", data["flow"])
         self.assertIn("ID abc", data["disk"])
         self.assertIn("STRATA_TEST", data["prof"])
-        self.assertEqual(data["badge"], "1 note")
+        self.assertIn("nvfp4", data["chips"])
+        self.assertIn("ITL p50", data["kpis"])
         self.assertIn("ITL (true)", data["whisker"])
 
     @unittest.skipIf(NODE is None, "node not installed")

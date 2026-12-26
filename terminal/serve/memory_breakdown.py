@@ -91,13 +91,6 @@ _EXPERTS_RE = re.compile(r"(\d+)\s+of\s+(\d+)\s+routed experts in VRAM(?:.*?,\s*
 _CONV_DISK_RE = re.compile(r"conversation disk cache:\s*ready\s*\(([^,]+),\s*quota=(\d+)\s*MiB.*?indexed=(\d+)\)")
 _SECRET_ENV_RE = re.compile(r"(KEY|TOKEN|SECRET|PASS|AUTH)", re.IGNORECASE)
 
-_FLAG_ADVISORIES = {
-    "STRATA_POLY_LAZY_KV_COMPACT": ("warn", "Marked slower / no gain in RTX 3060 Swift IQ3_XXS bench notes."),
-    "STRATA_POLY_CUDA_MOE_TILED": ("warn", "Marked slower / no gain in RTX 3060 Swift IQ3_XXS bench notes."),
-    "STRATA_POLY_STAGE_REST_COALESCE": ("warn", "Marked slower on 64K in RTX 3060 bench notes."),
-    "STRATA_POLY_BELL_SPIN_BACKOFF": ("warn", "Marked slower on 64K in RTX 3060 bench notes."),
-}
-
 
 def _safe_int(v) -> int | None:
     if isinstance(v, bool) or not isinstance(v, (int, float)):
@@ -372,35 +365,12 @@ def profile_summary(cfg: dict | None) -> dict | None:
     ram_keep_gib = env.get("STRATA_RAM_KEEP_GIB")
 
     env_flags: list[dict] = []
-    advisories: list[dict] = []
     for k in sorted(env.keys()):
         if not isinstance(k, str) or not k.startswith("STRATA_"):
             continue
         if _SECRET_ENV_RE.search(k):
             continue
-        val = str(env[k])
-        adv = _FLAG_ADVISORIES.get(k) if val in ("1", "true", "on") else None
-        env_flags.append({
-            "name": k,
-            "value": val,
-            "advisory": adv[1] if adv else None,
-            "level": adv[0] if adv else None,
-        })
-        if adv:
-            advisories.append({"level": adv[0], "code": k.lower(), "message": f"{k}={val}: {adv[1]}"})
-
-    if ple_direct and not has_ple_gguf:
-        advisories.append({
-            "level": "info",
-            "code": "ple_direct_no_file",
-            "message": "--ple-direct is set without a separate --ple-gguf (reads from the model shard).",
-        })
-    if ram_keep_gib and conv_cache_mib is None and conv_min_free is None:
-        advisories.append({
-            "level": "warn",
-            "code": "ram_keep_gib_conv_cache",
-            "message": f"STRATA_RAM_KEEP_GIB={ram_keep_gib} may raise min-free-mib and disable auto conv-cache parking.",
-        })
+        env_flags.append({"name": k, "value": str(env[k])})
 
     return {
         "display_name": cfg.get("display_name") or cfg.get("model_name"),
@@ -430,7 +400,6 @@ def profile_summary(cfg: dict | None) -> dict | None:
         "effort_position": cfg.get("effort_position"),
         "reasoning_loop_recovery": cfg.get("reasoning_loop_recovery"),
         "env_flags": env_flags,
-        "advisories": advisories,
     }
 
 

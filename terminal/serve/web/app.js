@@ -970,46 +970,35 @@ function renderStackedBar(title, rightLabel, total, parts) {
 
 let lastItl = null, profileOpen = false;
 
-function renderTierFlow(mb) {
-  const el = $("mem-flow");
-  if (!el) return;
-  const v = mb.vram || {}, r = mb.ram || {}, d = mb.disk || {}, ex = mb.experts || {}, p = mb.profile || {};
+function renderTierCol(label, bigHtml, total, parts) {
   const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
-  const diskItems = Array.isArray(d.items) ? d.items : [];
-  const dChips = diskItems.slice(0, 4).map((it) => `<span class="tier-chip">${safe(it.label)}: ${safe(gb(it.bytes))} GB</span>`);
-  if (d.conv_cache_quota_bytes > 0) dChips.push(`<span class="tier-chip">Conv cache: ${safe(gb(d.conv_cache_used_bytes || 0))} / ${safe(gb(d.conv_cache_quota_bytes, 0))} GB</span>`);
-  const rChips = [];
-  if (r.engine_rss_bytes > 0) rChips.push(`<span class="tier-chip">Engine: ${safe(gb(r.engine_rss_bytes))} GB</span>`);
-  if (r.ple_mode) rChips.push(`<span class="tier-chip">PLE: ${safe(r.ple_mode)}</span>`);
-  if (ex.offloaded > 0) rChips.push(`<span class="tier-chip">Experts: ${safe(fmt(ex.offloaded))} CPU</span>`);
-  if (r.vision_alive) rChips.push(`<span class="tier-chip">Vision: ${r.vision_rss_bytes ? safe(gb(r.vision_rss_bytes)) + " GB" : "on"}</span>`);
-  if (r.conversation_cache_bytes > 0) rChips.push(`<span class="tier-chip">Conv: ${safe(gb(r.conversation_cache_bytes))} GB</span>`);
-  if (p.kv_block_cache && p.kv_block_cache !== "off") rChips.push(`<span class="tier-chip">KV blocks: ${safe(p.kv_block_cache)}</span>`);
-  const vChips = [];
-  if (v.expert_cache_bytes > 0) vChips.push(`<span class="tier-chip">Experts: ${safe(gb(v.expert_cache_bytes))} GB${ex.vram != null ? ` (${safe(fmt(ex.vram))})` : ""}</span>`);
-  if (v.kv_mapped_bytes > 0) vChips.push(`<span class="tier-chip">KV (${safe(v.kv_quant || "?") }): ${safe(gb(v.kv_mapped_bytes))} GB</span>`);
-  else if (v.kv_quant) vChips.push(`<span class="tier-chip">KV: ${safe(v.kv_quant)}</span>`);
-  if (v.scratch_buffers_bytes > 0) vChips.push(`<span class="tier-chip">Bufs: ${safe(gb(v.scratch_buffers_bytes))} GB</span>`);
-  if (v.draft_bytes > 0) vChips.push(`<span class="tier-chip">Draft: ${safe(gb(v.draft_bytes))} GB</span>`);
-  if (v.vram_free_bytes > 0) vChips.push(`<span class="tier-chip">Free: ${safe(gb(v.vram_free_bytes))} GB</span>`);
-  const node = (title, val, chips) => `<div class="tier-node"><div class="tier-node__head"><span class="tier-node__title">${safe(title)}</span>` +
-    `<span class="tier-node__val">${safe(val)}</span></div><div class="tier-node__chips">${chips.join("")}</div></div>`;
-  el.innerHTML =
-    node("NVMe Disk", d.total_bytes ? `${gb(d.total_bytes)} GB` : "–", dChips) +
-    `<div class="tier-arrow" aria-hidden="true">&#8594;</div>` +
-    node("System RAM", r.system_total_bytes ? `${gb(r.system_used_bytes || 0)} / ${gb(r.system_total_bytes, 0)} GB` : "–", rChips) +
-    `<div class="tier-arrow" aria-hidden="true">&#8594;</div>` +
-    node("GPU VRAM", v.gpu_total_bytes ? `${gb(v.gpu_used_bytes || 0)} / ${gb(v.gpu_total_bytes, 0)} GB` : "–", vChips);
+  const valid = total > 0 ? parts.filter((p) => p.val > 0) : [];
+  const segs = valid.map((p) => {
+    const pct = Math.min(100, (100 * p.val) / total);
+    return `<span class="mem-seg mem-seg--${safe(p.cls)}" style="width:${pct.toFixed(2)}%" title="${safe(p.label)}: ${safe(p.text)} (${fmt(pct, 1)}%)"></span>`;
+  }).join("");
+  const rows = valid.map((p) => {
+    const pct = (100 * p.val) / total;
+    return `<li><span class="mem-dot mem-dot--${safe(p.cls)}"></span><span class="tier-list__name">${safe(p.label)}</span>` +
+      `<span class="tier-list__val">${safe(p.text)}</span><span class="tier-list__pct">${fmt(pct, 0)}%</span></li>`;
+  }).join("");
+  return `<div class="tier-col"><div class="tier-col__head"><span class="tier-col__label">${safe(label)}</span></div>` +
+    `<div class="tier-col__big">${bigHtml}</div>` +
+    `<div class="mem-stack">${segs}</div>` +
+    `<ul class="tier-list">${rows}</ul></div>`;
 }
 
 function renderDiskTable(d) {
-  const wrap = $("mem-disk-table-wrap");
+  const collapse = $("mem-files-collapse"), wrap = $("mem-disk-table-wrap"), sum = $("mem-files-sum");
   if (!wrap) return;
   const items = Array.isArray(d.items) ? d.items : [];
   const groups = Array.isArray(d.conv_cache_groups) ? d.conv_cache_groups : [];
-  if (!items.length && !groups.length) { wrap.hidden = true; wrap.innerHTML = ""; return; }
+  const hasAny = items.length > 0 || groups.length > 0;
+  if (collapse) collapse.hidden = !hasAny;
+  if (!hasAny) { wrap.innerHTML = ""; return; }
   const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
   const total = Math.max(1, (d.total_bytes || 0) + (d.conv_cache_used_bytes || 0));
+  if (sum) sum.textContent = `${items.length + groups.length} entries · ${gb(total)} GB`;
   const rows = items.map((it) => {
     const pct = Math.min(100, (100 * (it.bytes || 0)) / total);
     return `<tr><td><strong>${safe(it.label || it.key)}</strong></td><td class="muted small">${safe(it.name || "")}</td>` +
@@ -1018,11 +1007,10 @@ function renderDiskTable(d) {
   });
   for (const g of groups) {
     const pct = Math.min(100, (100 * (g.bytes || 0)) / total);
-    rows.push(`<tr><td>Conv cache (disk)</td><td class="muted small">ID ${safe(g.binds)} · ${fmt(g.files)} file(s)${g.tokens ? ` · ${fmt(g.tokens)} tok` : ""}</td>` +
+    rows.push(`<tr><td><strong>Conv cache</strong></td><td class="muted small">ID ${safe(g.binds)} · ${fmt(g.files)} file(s)${g.tokens ? ` · ${fmt(g.tokens)} tok` : ""}</td>` +
       `<td class="num"><span class="disk-share"><span class="disk-share__bar" style="width:${pct.toFixed(1)}%"></span></span>${fmt(pct, 1)}%</td>` +
       `<td class="num">${gb(g.bytes)} GB</td></tr>`);
   }
-  wrap.hidden = false;
   wrap.innerHTML = `<table class="st-table"><thead><tr><th>Component</th><th>File / Group</th><th class="num">Share</th><th class="num">Size</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
 }
 
@@ -1032,85 +1020,83 @@ function renderProfile(p) {
   card.hidden = !p;
   if (!p) return;
   const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
-  const advs = Array.isArray(p.advisories) ? p.advisories : [];
-  const badge = $("profile-adv-badge");
-  if (badge) {
-    badge.hidden = !advs.length;
-    badge.textContent = `${advs.length} note${advs.length === 1 ? "" : "s"}`;
-  }
   const meta = $("profile-meta");
   if (meta) meta.textContent = [p.kv_format ? `kv=${p.kv_format}` : null, p.ple_mode ? `ple=${p.ple_mode}` : null, p.batch ? `batch=${p.batch}` : null, p.display_name].filter(Boolean).join(" · ");
-  const advEl = $("profile-advisories");
-  if (advEl) {
-    advEl.hidden = !advs.length;
-    advEl.innerHTML = advs.map((a) => `<div class="profile-adv" data-level="${safe(a.level || "info")}">${safe(a.message)}</div>`).join("");
+  const chipsEl = $("profile-chips");
+  if (chipsEl) {
+    const pills = [
+      ["KV", p.kv_format || "default"],
+      ["KV blocks", p.kv_block_cache || "off"],
+      ["PLE", p.ple_mode || "–"],
+      ["Reserve", p.vram_reserve_mib != null ? `${fmt(p.vram_reserve_mib)} MiB` : null],
+      ["Batch", p.batch != null ? fmt(p.batch) : "1"],
+      ["MTP", p.batch_mtp || (p.draft_head_q4 ? "q4 head" : null)],
+      ["Threads", p.threads != null ? fmt(p.threads) : null],
+      ["Shared prefix", p.shared_prefix_mib != null ? `${fmt(p.shared_prefix_mib)} MiB` : null],
+      ["Conv RAM/Disk", `${p.conv_cache_mib != null ? `${fmt(p.conv_cache_mib)}M` : "off"} / ${p.conv_cache_disk_mib != null ? `${fmt(p.conv_cache_disk_mib)}M` : "off"}`],
+    ].filter((r) => r[1] != null);
+    chipsEl.innerHTML = pills.map(([k, v]) => `<span class="prof-chip"><span>${safe(k)}</span><b>${safe(v)}</b></span>`).join("");
   }
   const wrap = $("profile-table-wrap");
   if (!wrap) return;
-  const rows = [
-    ["Memory & KV", "KV format", p.kv_format || "default"],
-    ["Memory & KV", "KV block cache", p.kv_block_cache || "off"],
-    ["Memory & KV", "PLE / Engram mode", p.ple_mode || "–"],
-    ["Memory & KV", "VRAM reserve", p.vram_reserve_mib != null ? `${fmt(p.vram_reserve_mib)} MiB` : "default"],
-    ["Memory & KV", "Conv cache (RAM / disk)", `${p.conv_cache_mib != null ? `${fmt(p.conv_cache_mib)} MiB` : "off"} / ${p.conv_cache_disk_mib != null ? `${fmt(p.conv_cache_disk_mib)} MiB` : "off"}`],
-    ["Memory & KV", "Shared prefix budget", p.shared_prefix_mib != null ? `${fmt(p.shared_prefix_mib)} MiB` : "off"],
-    ["Batch & Spec", "Parallel / batch slots", p.batch != null ? fmt(p.batch) : "1"],
-    ["Batch & Spec", "Batch MTP / draft head", `${p.batch_mtp || "default"}${p.draft_head_q4 ? " · q4 head" : ""}${p.draft_vocab ? " · vocab file" : ""}`],
-    ["Batch & Spec", "Stage ring / next", `${p.stage_ring || "–"} / ${p.stage_next || "–"}`],
-    ["Batch & Spec", "Threads / snap dtype", `${p.threads != null ? fmt(p.threads) : "auto"} / ${p.snap_dtype || "default"}`],
-  ];
-  for (const f of (Array.isArray(p.env_flags) ? p.env_flags : [])) {
-    rows.push(["Env Flag", f.name, f.value + (f.advisory ? ` (${f.advisory})` : "")]);
-  }
-  wrap.innerHTML = `<table class="st-table"><thead><tr><th>Group</th><th>Setting</th><th>Value</th></tr></thead><tbody>` +
-    rows.map(([g, k, v]) => `<tr><td class="muted small">${safe(g)}</td><td><code>${safe(k)}</code></td><td class="small">${safe(v)}</td></tr>`).join("") +
-    `</tbody></table>`;
+  const flags = Array.isArray(p.env_flags) ? p.env_flags : [];
+  wrap.innerHTML = flags.length
+    ? `<table class="st-table"><thead><tr><th>Env flag</th><th class="num">Value</th></tr></thead><tbody>` +
+      flags.map((f) => `<tr><td><code>${safe(f.name)}</code></td><td class="num small">${safe(f.value)}</td></tr>`).join("") +
+      `</tbody></table>`
+    : `<p class="muted small">No custom STRATA_* environment flags set.</p>`;
 }
 
 function renderItl(itl) {
   lastItl = itl || null;
   const meta = $("itl-meta");
   if (!itl || !itl.count) {
-    if (meta) meta.textContent = "Waiting for streaming tokens…";
+    if (meta) meta.textContent = "Inter-token latency: waiting for streaming tokens…";
     if ($("sp-itl")) spark("sp-itl", []);
     return;
   }
   if ($("sp-itl")) spark("sp-itl", itl.recent_ms || []);
-  if (meta) meta.textContent = `p50 ${fmt(itl.p50_ms, 1)} ms · p95 ${fmt(itl.p95_ms, 1)} ms · p99 ${fmt(itl.p99_ms, 1)} ms (${fmt(itl.count)} tokens)`;
+  if (meta) meta.textContent = `Inter-token latency · last ${fmt(itl.count)} tokens · min ${fmt(itl.min_ms, 1)} ms · max ${fmt(itl.max_ms, 1)} ms`;
   renderWhiskerChart();
 }
 
 function renderWhiskerChart() {
-  const el = $("ops-whisker");
-  if (!el) return;
+  const kpiEl = $("ops-kpis"), el = $("ops-whisker");
   const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
   const ttft = parsePromHistogram(lastPromText, "vllm:time_to_first_token_seconds");
   const e2e = parsePromHistogram(lastPromText, "vllm:e2e_request_latency_seconds");
   const itlProm = parsePromHistogram(lastPromText, "vllm:inter_token_latency_seconds");
   const items = [];
-  if (ttft) items.push({label: "TTFT", p50: ttft.p50 * 1000, p95: ttft.p95 * 1000, p99: null, max: ttft.p95 * 1000, unit: "ms"});
+  if (ttft) items.push({label: "TTFT", p50: ttft.p50 * 1000, p95: ttft.p95 * 1000, p99: null, max: ttft.p95 * 1000, unit: "ms", sub: `p95 ${fmt(ttft.p95 * 1000, 0)} ms`});
   if (lastItl && lastItl.count > 0) {
-    items.push({label: "ITL (true)", p50: lastItl.p50_ms, p95: lastItl.p95_ms, p99: lastItl.p99_ms, max: lastItl.max_ms || lastItl.p99_ms, unit: "ms"});
+    items.push({label: "ITL (true)", p50: lastItl.p50_ms, p95: lastItl.p95_ms, p99: lastItl.p99_ms, max: lastItl.max_ms || lastItl.p99_ms, unit: "ms", sub: `p95 ${fmt(lastItl.p95_ms, 1)} ms`});
   } else if (itlProm) {
-    items.push({label: "ITL (avg)", p50: itlProm.p50 * 1000, p95: itlProm.p95 * 1000, p99: null, max: itlProm.p95 * 1000, unit: "ms"});
+    items.push({label: "ITL (avg)", p50: itlProm.p50 * 1000, p95: itlProm.p95 * 1000, p99: null, max: itlProm.p95 * 1000, unit: "ms", sub: `p95 ${fmt(itlProm.p95 * 1000, 1)} ms`});
   }
-  if (e2e) items.push({label: "E2E", p50: e2e.p50, p95: e2e.p95, p99: null, max: e2e.p95, unit: "s"});
-  if (!items.length) {
-    el.innerHTML = `<span class="muted small">Complete a request to see latency range bars.</span>`;
-    return;
+  if (e2e) items.push({label: "E2E", p50: e2e.p50, p95: e2e.p95, p99: null, max: e2e.p95, unit: "s", sub: `p95 ${fmt(e2e.p95, 2)} s`});
+  if (kpiEl) {
+    kpiEl.innerHTML = ["TTFT", "ITL", "E2E"].map((name) => {
+      const it = items.find((x) => x.label.startsWith(name));
+      const d = name === "E2E" ? 2 : (name === "ITL" ? 1 : 0);
+      return `<div class="ops-kpi"><span class="ops-kpi__lbl">${safe(name)} p50</span>` +
+        `<span class="ops-kpi__val">${it ? `${fmt(it.p50, d)}<small>${safe(it.unit)}</small>` : "–"}</span>` +
+        `<span class="ops-kpi__sub">${it ? safe(it.sub) : "no data yet"}</span></div>`;
+    }).join("");
   }
+  if (!el) return;
+  if (!items.length) { el.innerHTML = ""; return; }
   el.innerHTML = `<div class="whisker-list">` + items.map((it) => {
     const scale = Math.max(it.max || it.p99 || it.p95 || it.p50 || 1, 0.001) * 1.1;
     const x = (v) => Math.max(2, Math.min(98, (v / scale) * 96 + 2));
     const x50 = x(it.p50), x95 = x(it.p95), x99 = it.p99 != null ? x(it.p99) : null;
     const d = it.unit === "s" ? 2 : 1;
     return `<div class="whisker-row"><span class="whisker-label">${safe(it.label)}</span>` +
-      `<svg class="whisker-svg" viewBox="0 0 100 20" preserveAspectRatio="none">` +
-      `<line x1="2" y1="10" x2="98" y2="10" stroke="var(--st-line)" stroke-width="2" stroke-linecap="round"/>` +
-      `<line x1="${x50.toFixed(1)}" y1="10" x2="${x95.toFixed(1)}" y2="10" stroke="var(--st-info)" stroke-width="5" stroke-linecap="round"/>` +
-      (x99 != null ? `<line x1="${x99.toFixed(1)}" y1="4" x2="${x99.toFixed(1)}" y2="16" stroke="var(--st-warn)" stroke-width="2"/>` : "") +
-      `<circle cx="${x50.toFixed(1)}" cy="10" r="3.5" fill="var(--st-accent)"/></svg>` +
-      `<span class="whisker-meta">${fmt(it.p50, d)} / ${fmt(it.p95, d)} ${safe(it.unit)}</span></div>`;
+      `<svg class="whisker-svg" viewBox="0 0 100 18" preserveAspectRatio="none">` +
+      `<line x1="2" y1="9" x2="98" y2="9" stroke="var(--st-line)" stroke-width="2" stroke-linecap="round"/>` +
+      `<line x1="${x50.toFixed(1)}" y1="9" x2="${x95.toFixed(1)}" y2="9" stroke="var(--st-info)" stroke-width="5" stroke-linecap="round"/>` +
+      (x99 != null ? `<line x1="${x99.toFixed(1)}" y1="3" x2="${x99.toFixed(1)}" y2="15" stroke="var(--st-warn)" stroke-width="2"/>` : "") +
+      `<circle cx="${x50.toFixed(1)}" cy="9" r="3.5" fill="var(--st-accent)"/></svg>` +
+      `<span class="whisker-meta">${fmt(it.p50, d)} – ${fmt(it.p95, d)} ${safe(it.unit)}</span></div>`;
   }).join("") + `</div>`;
 }
 
@@ -1122,109 +1108,94 @@ function renderMemoryBreakdown(mb) {
   const v = mb.vram || {}, r = mb.ram || {}, d = mb.disk || {}, ex = mb.experts || {};
   const exactBadge = $("mem-exact-badge");
   if (exactBadge) exactBadge.hidden = !v.exact_engine_breakdown;
-  const vramRows = [
-    ["Total used", v.gpu_used_bytes != null ? `${gb(v.gpu_used_bytes)} / ${v.gpu_total_bytes != null ? `${gb(v.gpu_total_bytes, 0)} GB` : "–"}` : null],
-    ["Engine buffers", v.engine_vram_used_bytes > 0 ? `${gb(v.engine_vram_used_bytes)} GB` : null],
-    ["Expert cache", v.expert_cache_bytes != null ? `${gb(v.expert_cache_bytes)} GB${v.expert_slots ? ` (${fmt(v.expert_slots)} slots)` : ""}` : null],
-    ["KV cache (mapped)", v.kv_mapped_bytes != null ? `${gb(v.kv_mapped_bytes)} GB${v.kv_quant ? ` (${v.kv_quant})` : ""}` : (v.kv_quant ? `${v.kv_quant}${v.kv_resident_tokens ? ` · ${fmt(v.kv_resident_tokens)} tok` : ""}` : null)],
-    ["VPool", v.vpool_bytes > 0 ? `${gb(v.vpool_bytes)} GB` : null],
-    ["Stage / scratch", v.scratch_buffers_bytes > 0 ? `${gb(v.scratch_buffers_bytes)} GB` : null],
-    ["DMTP / draft", v.draft_bytes > 0 ? `${gb(v.draft_bytes)} GB` : null],
-    [v.exact_engine_breakdown ? "Weights / other" : "Other / model / KV", (v.exact_engine_breakdown ? v.residual_vram_bytes : v.other_vram_bytes) != null ? `${gb(v.exact_engine_breakdown ? v.residual_vram_bytes : v.other_vram_bytes)} GB` : null],
-    ["Engine free", v.vram_free_bytes != null ? `${gb(v.vram_free_bytes)} GB` : null],
-  ];
-  const ramRows = [
-    ["System RAM", r.system_total_bytes != null ? `${gb(r.system_used_bytes)} / ${gb(r.system_total_bytes, 0)} GB` : null],
-    ["Engine RSS", r.engine_rss_bytes != null ? `${gb(r.engine_rss_bytes)} GB` : null],
-    ["PLE / Engram mode", r.ple_mode || null],
-    ["Vision encoder", r.vision_alive
-      ? `${r.vision_rss_bytes != null ? `${gb(r.vision_rss_bytes)} GB RSS` : "running"}${r.vision_device ? ` (${r.vision_device.toUpperCase()})` : ""}`
-      : (r.vision_elastic_mib ? `idle (elastic ${fmt(r.vision_elastic_mib)} MiB)` : null)],
-    ["Conversation cache", r.conversation_cache_bytes != null ? `${gb(r.conversation_cache_bytes)} / ${gb(r.conversation_cache_budget_bytes)} GB` : null],
-  ];
-  const diskItems = Array.isArray(d.items) ? d.items : [];
-  const diskRows = diskItems.length
-    ? diskItems.map((it) => [it.label || it.key, `${gb(it.bytes)} GB`])
-    : [["Files", "no configured paths found"]];
-  if (d.conv_cache_quota_bytes > 0) {
-    diskRows.push(["Conv disk cache", `${gb(d.conv_cache_used_bytes || 0)} / ${gb(d.conv_cache_quota_bytes, 0)} GB${d.conv_cache_files ? ` (${fmt(d.conv_cache_files)} files)` : ""}`]);
-  }
-  facts($("mem-vram"), vramRows);
-  facts($("mem-ram"), ramRows);
-  facts($("mem-disk"), diskRows);
-  if (typeof renderTierFlow === "function") renderTierFlow(mb);
-  if (typeof renderDiskTable === "function") renderDiskTable(d);
-  if (typeof renderProfile === "function") renderProfile(mb.profile);
+  const sum = $("mem-sum");
+  if (sum) sum.textContent = d.total_bytes ? `${gb(d.total_bytes)} GB files on disk` : "";
 
-  const barsEl = $("mem-bars");
-  if (barsEl) {
-    const blocks = [];
+  const tiersEl = $("mem-tiers");
+  if (tiersEl) {
+    const cols = [];
+    // 1. GPU VRAM
     if (v.gpu_total_bytes > 0) {
       const expB = Math.max(0, v.expert_cache_bytes || 0);
+      const vParts = [];
       if (v.exact_engine_breakdown) {
         const kvB = Math.max(0, v.kv_mapped_bytes || 0);
         const bufB = Math.max(0, (v.scratch_buffers_bytes || 0) + (v.vpool_bytes || 0) + (v.draft_bytes || 0));
         const resB = Math.max(0, v.residual_vram_bytes || 0);
         const freeB = Math.max(0, v.gpu_total_bytes - expB - kvB - bufB - resB);
-        blocks.push(renderStackedBar("VRAM — Exact engine placement", `${gb(v.gpu_used_bytes || 0)} / ${gb(v.gpu_total_bytes, 0)} GB`, v.gpu_total_bytes, [
+        vParts.push(
           {label: "Expert cache", val: expB, text: `${gb(expB)} GB`, cls: "experts"},
-          {label: "KV cache", val: kvB, text: `${gb(kvB)} GB`, cls: "kv"},
-          {label: "Buffers / draft", val: bufB, text: `${gb(bufB)} GB`, cls: "buffers"},
-          {label: "Weights / other", val: resB, text: `${gb(resB)} GB`, cls: "other-vram"},
+          {label: `KV cache${v.kv_quant ? ` (${v.kv_quant})` : ""}`, val: kvB, text: `${gb(kvB)} GB`, cls: "kv"},
+          {label: "Buffers & draft", val: bufB, text: `${gb(bufB)} GB`, cls: "buffers"},
+          {label: "Weights & other", val: resB, text: `${gb(resB)} GB`, cls: "other-vram"},
           {label: "Free", val: freeB, text: `${gb(freeB)} GB`, cls: "free"},
-        ]));
+        );
       } else {
         const otherB = Math.max(0, v.other_vram_bytes != null ? v.other_vram_bytes : Math.max(0, (v.gpu_used_bytes || 0) - expB));
         const freeB = Math.max(0, v.gpu_total_bytes - expB - otherB);
-        blocks.push(renderStackedBar("VRAM — What's loaded on GPU", `${gb(v.gpu_used_bytes || 0)} / ${gb(v.gpu_total_bytes, 0)} GB`, v.gpu_total_bytes, [
+        vParts.push(
           {label: "Expert cache", val: expB, text: `${gb(expB)} GB`, cls: "experts"},
-          {label: "Model / KV / buffers", val: otherB, text: `${gb(otherB)} GB`, cls: "other-vram"},
+          {label: `Model / KV${v.kv_quant ? ` (${v.kv_quant})` : ""}`, val: otherB, text: `${gb(otherB)} GB`, cls: "other-vram"},
           {label: "Free", val: freeB, text: `${gb(freeB)} GB`, cls: "free"},
-        ]));
+        );
       }
+      cols.push(renderTierCol("GPU VRAM", `${gb(v.gpu_used_bytes || 0)}<small>/ ${gb(v.gpu_total_bytes, 0)} GB</small>`, v.gpu_total_bytes, vParts));
     }
+    // 2. System RAM
     if (r.system_total_bytes > 0) {
       const engB = Math.max(0, r.engine_rss_bytes || 0);
       const visB = Math.max(0, r.vision_rss_bytes || 0);
       const ccB = Math.max(0, r.conversation_cache_bytes || 0);
       const sysB = Math.max(0, (r.system_used_bytes || 0) - engB - visB - ccB);
       const freeB = Math.max(0, r.system_total_bytes - (engB + visB + ccB + sysB));
-      blocks.push(renderStackedBar("RAM — What's loaded / offloaded", `${gb(r.system_used_bytes || 0)} / ${gb(r.system_total_bytes, 0)} GB`, r.system_total_bytes, [
-        {label: "Engine RSS", val: engB, text: `${gb(engB)} GB`, cls: "engine-ram"},
-        {label: "Vision (mmproj)", val: visB, text: `${gb(visB)} GB`, cls: "vision"},
+      const engLbl = r.ple_mode ? `Engine RSS (PLE ${r.ple_mode})` : "Engine RSS";
+      cols.push(renderTierCol("System RAM", `${gb(r.system_used_bytes || 0)}<small>/ ${gb(r.system_total_bytes, 0)} GB</small>`, r.system_total_bytes, [
+        {label: engLbl, val: engB, text: `${gb(engB)} GB`, cls: "engine-ram"},
+        {label: "Vision encoder", val: visB, text: `${gb(visB)} GB`, cls: "vision"},
         {label: "Conv cache", val: ccB, text: `${gb(ccB)} GB`, cls: "conv"},
-        {label: "OS / other apps", val: sysB, text: `${gb(sysB)} GB`, cls: "sys"},
+        {label: "OS & other apps", val: sysB, text: `${gb(sysB)} GB`, cls: "sys"},
         {label: "Free", val: freeB, text: `${gb(freeB)} GB`, cls: "free"},
       ]));
     }
-    if (ex.total > 0 && ex.vram != null) {
-      const off = Math.max(0, ex.offloaded != null ? ex.offloaded : (ex.total - ex.vram));
-      const right = `${fmt(ex.vram)} / ${fmt(ex.total)} in VRAM${ex.cpu_threads ? ` · ${fmt(ex.cpu_threads)} CPU threads` : ""}`;
-      blocks.push(renderStackedBar("Expert residency — GPU vs. RAM/CPU", right, ex.total, [
-        {label: "In VRAM", val: ex.vram, text: fmt(ex.vram), cls: "experts"},
-        {label: "Offloaded (RAM/CPU)", val: off, text: fmt(off), cls: "engine-ram"},
-      ]));
-    }
+    // 3. NVMe Disk
+    const diskItems = Array.isArray(d.items) ? d.items : [];
     const diskQuota = Math.max(0, d.conv_cache_quota_bytes || 0);
     const diskTotal = (d.total_bytes || 0) + diskQuota;
     if (diskTotal > 0) {
       const clsMap = {model: "model", ple: "ple", mmproj: "vision", draft: "draft", draft_vocab: "buffers", ngram: "ngram", expert_profile: "sys", shared_prefix: "conv"};
-      const dParts = diskItems.map((it) => ({
+      const dParts = diskItems.filter((it) => it.bytes >= 1048576).map((it) => ({
         label: it.label || it.key,
-        val: Math.max(0, it.bytes || 0),
+        val: it.bytes,
         text: `${gb(it.bytes)} GB`,
         cls: clsMap[it.key] || "sys",
       }));
       if (diskQuota > 0) {
-        dParts.push({label: "Conv disk cache quota", val: diskQuota, text: `${gb(diskQuota, 0)} GB`, cls: "conv"});
+        dParts.push({label: "Conv cache quota", val: diskQuota, text: `${gb(diskQuota, 0)} GB`, cls: "conv"});
       }
-      blocks.push(renderStackedBar("Disk — Model files & cache quota", `${gb(d.total_bytes || 0)} GB files${diskQuota ? ` + ${gb(diskQuota, 0)} GB quota` : ""}`, diskTotal, dParts));
+      cols.push(renderTierCol("NVMe Disk", `${gb(d.total_bytes || 0)}<small>GB files</small>`, diskTotal, dParts));
     }
-    barsEl.innerHTML = blocks.join("");
+    tiersEl.innerHTML = cols.join("");
   }
 
-  const sum = $("mem-sum");
-  if (sum) sum.textContent = d.total_bytes ? `${gb(d.total_bytes)} GB on disk` : "";
+  const expEl = $("mem-experts");
+  if (expEl) {
+    if (ex.total > 0 && ex.vram != null) {
+      const pct = Math.min(100, (100 * ex.vram) / ex.total);
+      const off = Math.max(0, ex.offloaded != null ? ex.offloaded : (ex.total - ex.vram));
+      expEl.hidden = false;
+      expEl.innerHTML = `<div class="expert-strip__head"><span class="expert-strip__title">Expert Residency</span>` +
+        `<span class="muted">${fmt(ex.vram)} in VRAM · ${fmt(off)} on CPU${ex.cpu_threads ? ` (${fmt(ex.cpu_threads)} threads)` : ""}</span>` +
+        `<span class="expert-strip__pct">${fmt(pct, 1)}% GPU</span></div>` +
+        `<div class="mem-stack"><span class="mem-seg mem-seg--experts" style="width:${pct.toFixed(2)}%"></span>` +
+        `<span class="mem-seg mem-seg--engine-ram" style="width:${(100 - pct).toFixed(2)}%"></span></div>`;
+    } else {
+      expEl.hidden = true;
+      expEl.innerHTML = "";
+    }
+  }
+
+  if (typeof renderDiskTable === "function") renderDiskTable(d);
+  if (typeof renderProfile === "function") renderProfile(mb.profile);
 }
 
 function renderSwap(hw) {
@@ -1822,48 +1793,33 @@ function renderOps() {
   card.hidden = !show;
   if (!show) return;
 
-  const ttft = parsePromHistogram(lastPromText, "vllm:time_to_first_token_seconds");
-  const itl = parsePromHistogram(lastPromText, "vllm:inter_token_latency_seconds");
-  const e2e = parsePromHistogram(lastPromText, "vllm:e2e_request_latency_seconds");
-  const draftsOff = parsePromScalar(lastPromText, "vllm:spec_decode_num_draft_tokens_total");
-  const draftsAcc = parsePromScalar(lastPromText, "vllm:spec_decode_num_accepted_tokens_total");
-  const latRows = [
-    ["TTFT p50 / p95", ttft ? `${fmtDurMs(ttft.p50)} / ${fmtDurMs(ttft.p95)}` : null],
-    ["TTFT mean", ttft ? `${fmtDurMs(ttft.mean)} (${fmt(ttft.count)} req)` : null],
-    ["ITL p50 / p95", itl ? `${fmtDurMs(itl.p50)} / ${fmtDurMs(itl.p95)}` : null],
-    ["E2E p50 / p95", e2e ? `${fmtDurMs(e2e.p50)} / ${fmtDurMs(e2e.p95)}` : null],
-    ["Spec accept", draftsOff > 0 ? `${fmt((100 * (draftsAcc || 0)) / draftsOff, 1)}% (${fmt(draftsAcc || 0)}/${fmt(draftsOff)})` : null],
-  ];
-  facts($("ops-lat"), latRows.some((r) => r[1] != null) ? latRows : [["Status", "no completed requests yet"]]);
-
+  const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
   const inst = (lastTelemetry && lastTelemetry.instance) || {};
   const w = (lastTelemetry && lastTelemetry.work) || {};
   const topo = (lastTelemetry && lastTelemetry.topology) || {};
-  const queueRows = [
-    ["Instance state", inst.state || null],
-    ["Slots (eff / req)", w.slots_effective != null ? `${fmt(w.slots_effective)} / ${fmt(w.slots_requested ?? w.slots_effective)}` : null],
-    ["Active / queued", w.active != null ? `${fmt(w.active)} active · ${fmt(w.queued || 0)} queued` : null],
-    ["Oldest queue wait", w.oldest_queue_s > 0 ? `${fmt(w.oldest_queue_s, 1)} s` : null],
-    ["Queue timeouts", w.queue_timeouts ? fmt(w.queue_timeouts) : "0"],
-    ["Client disconnects", w.client_disconnect_cancels ? fmt(w.client_disconnect_cancels) : "0"],
-    ["Admission rejected", w.admission_rejected ? fmt(w.admission_rejected) : (w.admission_limit != null ? `0 (limit ${fmt(w.admission_limit)})` : "0")],
-  ];
-  facts($("ops-queue"), queueRows);
-
+  const draftsOff = parsePromScalar(lastPromText, "vllm:spec_decode_num_draft_tokens_total");
+  const draftsAcc = parsePromScalar(lastPromText, "vllm:spec_decode_num_accepted_tokens_total");
   const stages = Array.isArray(topo.stages) ? topo.stages : [];
   const devStr = Array.isArray(topo.selected_devices) && topo.selected_devices.length
     ? topo.selected_devices.map((i) => `GPU ${i}`).join(", ") : null;
   const stageStr = stages.length
     ? stages.map((s) => `GPU ${s.device_index ?? s.engine_ordinal}: L${s.start ?? "?"}-${s.end ?? "?"}`).join(" · ")
     : null;
-  const topoRows = [
-    ["Mode", topo.mode || null],
-    ["Devices", devStr],
-    ["Split config", topo.configured_split || null],
-    ["Stages", stageStr],
-    ["Placement", (lastTelemetry && lastTelemetry.quality && lastTelemetry.quality.placement) || null],
-  ];
-  facts($("ops-topo"), topoRows);
+  const kvEl = $("ops-kv");
+  if (kvEl) {
+    const rows = [
+      ["State", inst.state || null],
+      ["Slots", w.slots_effective != null ? `${fmt(w.slots_effective)} eff / ${fmt(w.slots_requested ?? w.slots_effective)} req` : null],
+      ["Active / queued", w.active != null ? `${fmt(w.active)} active · ${fmt(w.queued || 0)} queued` : null],
+      ["Oldest wait", w.oldest_queue_s > 0 ? `${fmt(w.oldest_queue_s, 1)} s` : null],
+      ["Timeouts / disconnects", `${fmt(w.queue_timeouts || 0)} / ${fmt(w.client_disconnect_cancels || 0)}`],
+      ["Spec accept", draftsOff > 0 ? `${fmt((100 * (draftsAcc || 0)) / draftsOff, 1)}% (${fmt(draftsAcc || 0)}/${fmt(draftsOff)})` : null],
+      ["Topology", topo.mode || null],
+      ["Devices", devStr],
+      ["Stages", stageStr],
+    ].filter((r) => r[1] != null);
+    kvEl.innerHTML = rows.map(([k, v]) => `<div><dt>${safe(k)}</dt><dd>${safe(v)}</dd></div>`).join("");
+  }
 
   const sum = $("ops-sum");
   if (sum) sum.textContent = inst.id ? `instance ${String(inst.id).slice(0, 8)}` : "";

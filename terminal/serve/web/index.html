@@ -164,62 +164,39 @@
       <div class="st-card mem-card" id="mem-card" hidden>
         <div class="req-head">
           <div class="req-head-left">
-            <span class="card-title">Memory &amp; Placement Map</span>
+            <span class="card-title">Memory &amp; Placement</span>
             <span class="st-badge st-badge--generating" id="mem-exact-badge" hidden>Exact engine map</span>
           </div>
           <span class="muted small" id="mem-sum"></span>
         </div>
-        <div class="tier-flow" id="mem-flow" aria-label="Memory tier placement diagram"></div>
-        <div class="mem-bars" id="mem-bars"></div>
-        <div class="table-wrap" id="mem-disk-table-wrap" hidden></div>
-        <div class="mem-grid">
-          <div class="mem-col">
-            <div class="mem-col__title">VRAM</div>
-            <dl class="facts mem-facts" id="mem-vram"></dl>
-          </div>
-          <div class="mem-col">
-            <div class="mem-col__title">RAM</div>
-            <dl class="facts mem-facts" id="mem-ram"></dl>
-          </div>
-          <div class="mem-col">
-            <div class="mem-col__title">Disk &amp; Cache</div>
-            <dl class="facts mem-facts" id="mem-disk"></dl>
-          </div>
-        </div>
-        <p class="muted small mem-note" id="mem-note">Visual map of where models, PLE/engram tables, experts, vision encoder, and caches live across NVMe, RAM, and VRAM.</p>
+        <div class="tier-grid" id="mem-tiers"></div>
+        <div class="expert-strip" id="mem-experts" hidden></div>
+        <details class="st-collapse mem-files-collapse" id="mem-files-collapse" hidden>
+          <summary><span>Disk files &amp; cache breakdown</span><span class="muted small" id="mem-files-sum"></span><span class="st-chev" aria-hidden="true">&#9662;</span></summary>
+          <div class="st-collapse__body"><div class="table-wrap" id="mem-disk-table-wrap"></div></div>
+        </details>
       </div>
 
       <div class="st-card ops-card" id="ops-card" hidden>
         <div class="req-head"><span class="card-title">Latency, Queue &amp; Topology</span><span class="muted small" id="ops-sum"></span></div>
-        <div class="ops-visuals">
-          <div class="mem-col ops-whisker-box">
-            <div class="mem-col__title">Latency Distribution (p50 · p95 · p99)</div>
+        <div class="ops-grid">
+          <div class="ops-pane">
+            <div class="ops-pane__title">Latency</div>
+            <div class="ops-kpis" id="ops-kpis"></div>
             <div id="ops-whisker"></div>
+            <div class="ops-itl-row">
+              <span class="muted small" id="itl-meta">Inter-token latency: waiting for tokens&hellip;</span>
+              <svg class="st-metric__spark itl-spark" id="sp-itl" viewBox="0 0 100 32" preserveAspectRatio="none">
+                <path class="area" fill="currentColor" opacity=".14"/>
+                <path class="line" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+              </svg>
+            </div>
           </div>
-          <div class="mem-col ops-itl-box">
-            <div class="mem-col__title">True Inter-Token Latency (last 60 tokens)</div>
-            <svg class="st-metric__spark itl-spark" id="sp-itl" viewBox="0 0 100 32" preserveAspectRatio="none">
-              <path class="area" fill="currentColor" opacity=".14"/>
-              <path class="line" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
-            </svg>
-            <span class="muted small" id="itl-meta">Waiting for streaming tokens&hellip;</span>
-          </div>
-        </div>
-        <div class="mem-grid">
-          <div class="mem-col">
-            <div class="mem-col__title">Latency Summary</div>
-            <dl class="facts mem-facts" id="ops-lat"></dl>
-          </div>
-          <div class="mem-col">
-            <div class="mem-col__title">Queue &amp; Admission</div>
-            <dl class="facts mem-facts" id="ops-queue"></dl>
-          </div>
-          <div class="mem-col">
-            <div class="mem-col__title">Topology</div>
-            <dl class="facts mem-facts" id="ops-topo"></dl>
+          <div class="ops-pane ops-pane--side">
+            <div class="ops-pane__title">Queue &amp; Topology</div>
+            <dl class="kv-list" id="ops-kv"></dl>
           </div>
         </div>
-        <p class="muted small mem-note" id="ops-note">True ITL is measured per token on the streaming reader (p50/p95/p99 over last 4,096 tokens, zero engine overhead). TTFT &amp; E2E come from Prometheus histogram buckets.</p>
       </div>
 
       <div class="st-card ttrace-card" id="profile-card" data-open="false" hidden>
@@ -227,12 +204,11 @@
           <button class="ttrace-toggle" id="profile-toggle" type="button" aria-expanded="false" aria-controls="profile-body">
             <span class="ttrace-chev" aria-hidden="true">&#9656;</span>
             <span class="card-title">Active Profile &amp; Flags</span>
-            <span class="st-badge st-badge--queued" id="profile-adv-badge" hidden></span>
             <span class="muted small ttrace-meta" id="profile-meta">Click to inspect engine args &amp; env flags</span>
           </button>
         </div>
         <div class="ttrace-body" id="profile-body" hidden>
-          <div class="profile-advisories" id="profile-advisories" hidden></div>
+          <div class="prof-chips" id="profile-chips"></div>
           <div class="table-wrap" id="profile-table-wrap"></div>
         </div>
       </div>
