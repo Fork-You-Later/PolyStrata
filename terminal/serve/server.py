@@ -8826,6 +8826,7 @@ class StrataEngine:
                 slot_heard = time.monotonic()
                 slot_keepalive_at = slot_heard
                 slot_stall_state: dict = {}
+                _prev_bt_perf = None
                 while True:
                     if slot_held is not NO_LINE:
                         line, slot_held = slot_held, NO_LINE
@@ -8887,6 +8888,10 @@ class StrataEngine:
                         phase = "none"
                         raise self._engine_died()
                     if line.startswith("BT "):
+                        _now_bt_perf = time.perf_counter()
+                        if _prev_bt_perf is not None:
+                            memory_breakdown.LIVE_ITL.observe_ms((_now_bt_perf - _prev_bt_perf) * 1000.0)
+                        _prev_bt_perf = _now_bt_perf
                         t = int(line.split()[2])
                         out.append(t)
                         slice_tokens += 1

@@ -438,15 +438,30 @@ def parse_engine_log_facts(log_path: str | Path | None, *, now: float | None = N
             if size > max_bytes:
                 f.seek(size - max_bytes)
             text = f.read(max_bytes).decode("utf-8", errors="replace")
-        for m in _EXPERTS_RE.finditer(text):
-            facts["experts_vram"] = int(m.group(1))
-            facts["experts_total"] = int(m.group(2))
-            if m.group(3):
-                facts["cpu_threads"] = int(m.group(3))
-        for m in _CONV_DISK_RE.finditer(text):
-            facts["conv_cache_dir"] = m.group(1).strip()
-            facts["conv_cache_quota_mib"] = int(m.group(2))
-            facts["conv_cache_indexed"] = int(m.group(3))
+            for m in _EXPERTS_RE.finditer(text):
+                facts["experts_vram"] = int(m.group(1))
+                facts["experts_total"] = int(m.group(2))
+                if m.group(3):
+                    facts["cpu_threads"] = int(m.group(3))
+            for m in _CONV_DISK_RE.finditer(text):
+                facts["conv_cache_dir"] = m.group(1).strip()
+                facts["conv_cache_quota_mib"] = int(m.group(2))
+                facts["conv_cache_indexed"] = int(m.group(3))
+            # If long logs pushed startup lines out of the tail window, fall back to the head 32 KiB.
+            if size > max_bytes and ("experts_total" not in facts or "conv_cache_quota_mib" not in facts):
+                f.seek(0)
+                head = f.read(32768).decode("utf-8", errors="replace")
+                if "experts_total" not in facts:
+                    for m in _EXPERTS_RE.finditer(head):
+                        facts["experts_vram"] = int(m.group(1))
+                        facts["experts_total"] = int(m.group(2))
+                        if m.group(3):
+                            facts["cpu_threads"] = int(m.group(3))
+                if "conv_cache_quota_mib" not in facts:
+                    for m in _CONV_DISK_RE.finditer(head):
+                        facts["conv_cache_dir"] = m.group(1).strip()
+                        facts["conv_cache_quota_mib"] = int(m.group(2))
+                        facts["conv_cache_indexed"] = int(m.group(3))
     except OSError:
         facts = {}
 
@@ -496,6 +511,8 @@ def build_breakdown(*, engine_info: dict | None, hardware: dict | None,
     cuda_agg_bytes = _mem_bytes("mem_agg_bytes", "mem_agg_mib")
     dmtp_bytes = _mem_bytes("mem_dmtp_bytes", "mem_dmtp_mib")
     screen_bytes = _mem_bytes("mem_screen_bytes", "mem_screen_mib")
+    dev_alloc_bytes = _safe_int(eng.get("mem_dev_alloc_bytes"))
+    subsys_vram_bytes = _safe_int(eng.get("mem_subsys_vram_bytes"))
 
     scratch_buffers_bytes = None
     buf_parts = [x for x in (stage_bytes, carry_bytes, prompt_buf_bytes, work_buf_bytes, cuda_agg_bytes) if x is not None]
@@ -507,13 +524,25 @@ def build_breakdown(*, engine_info: dict | None, hardware: dict | None,
     if draft_parts:
         draft_bytes = sum(draft_parts)
 
+    # dev_allocs includes dmtp/screen when allocated through dmalloc(); expose net dense/MTP weights cleanly.
+    dense_weights_bytes = None
+    if dev_alloc_bytes is not None:
+        dense_weights_bytes = max(0, dev_alloc_bytes - (dmtp_bytes or 0) - (screen_bytes or 0))
+
     vram_ref = eng_vram_bytes if (eng_vram_bytes is not None and eng_vram_bytes > 0) else gpu_used
     other_vram_bytes = None
     if vram_ref is not None and exp_cache_bytes is not None:
         other_vram_bytes = max(0, vram_ref - exp_cache_bytes)
     residual_vram_bytes = None
     if other_vram_bytes is not None and (kv_mapped_bytes is not None or scratch_buffers_bytes is not None or draft_bytes is not None):
-        accounted = (kv_mapped_bytes or 0) + (vpool_bytes or 0) + (scratch_buffers_bytes or 0) + (draft_bytes or 0)
+        accounted = (
+            (kv_mapped_bytes or 0)
+            + (vpool_bytes or 0)
+            + (scratch_buffers_bytes or 0)
+            + (draft_bytes or 0)
+            + (dense_weights_bytes or 0)
+            + (subsys_vram_bytes or 0)
+        )
         residual_vram_bytes = max(0, other_vram_bytes - accounted)
 
     vision_alive = False
@@ -536,17 +565,23 @@ def build_breakdown(*, engine_info: dict | None, hardware: dict | None,
 
     engine_rss = process_rss_bytes(getattr(engine_obj, "proc", None)) if engine_obj is not None else None
 
-    # Exact engine-reported host RAM allocations (mem_ram_*_bytes; None on older engines)
+    # Exact engine-reported host RAM allocations (mem_ram_*_bytes; None on older engines).
+    # Important: when mirror_blocks_ (ram_pinned_bytes) is active, it holds the host copy of the
+    # offloaded experts (outside_bytes_) and drops the file-mapped expert pages from the working set.
+    # Never add ram_experts_bytes + ram_pinned_bytes together or you double-count offloaded experts.
     ram_experts_bytes = _safe_int(eng.get("mem_ram_experts_bytes"))
     ram_pinned_bytes = _safe_int(eng.get("mem_ram_pinned_bytes"))
     ram_cold_lut_bytes = _safe_int(eng.get("mem_ram_cold_lut_bytes"))
     ram_row_ring_bytes = _safe_int(eng.get("mem_ram_row_ring_bytes"))
     ram_pool_bytes = _safe_int(eng.get("mem_ram_pool_bytes"))
     exact_ram = any(x is not None for x in (ram_experts_bytes, ram_pinned_bytes, ram_cold_lut_bytes, ram_row_ring_bytes))
+    ram_mirror_covers_experts = bool(ram_pinned_bytes and ram_pinned_bytes > 0)
     ram_other_engine_bytes = None
     if engine_rss is not None and exact_ram:
-        # Note: offloaded experts may exceed RSS if mmapped pages are partially paged out; clamp residual at 0.
-        known_in_rss = (ram_pinned_bytes or 0) + (ram_cold_lut_bytes or 0) + (ram_row_ring_bytes or 0) + (ram_experts_bytes or 0)
+        if ram_mirror_covers_experts:
+            known_in_rss = (ram_pinned_bytes or 0) + (ram_cold_lut_bytes or 0) + (ram_row_ring_bytes or 0)
+        else:
+            known_in_rss = min(engine_rss, ram_experts_bytes or 0) + (ram_cold_lut_bytes or 0) + (ram_row_ring_bytes or 0)
         ram_other_engine_bytes = max(0, engine_rss - known_in_rss)
 
     cc_bytes = _safe_int(cc.get("bytes")) if cc.get("enabled") else None
@@ -582,7 +617,12 @@ def build_breakdown(*, engine_info: dict | None, hardware: dict | None,
 
     kv_quant = eng.get("kv") or (prof.get("kv_format") if prof else None)
     ple_active = eng.get("ple_direct")
-    ple_mode = ("direct" if ple_active == 1 else (prof.get("ple_mode") if prof else None))
+    if ple_active == 1:
+        ple_mode = "direct"
+    elif ple_active == 0:
+        ple_mode = "mmap" if (prof and prof.get("has_ple_gguf")) else "embedded"
+    else:
+        ple_mode = prof.get("ple_mode") if prof else None
 
     return {
         "vram": {
@@ -604,6 +644,9 @@ def build_breakdown(*, engine_info: dict | None, hardware: dict | None,
             "dmtp_bytes": dmtp_bytes,
             "screen_bytes": screen_bytes,
             "draft_bytes": draft_bytes,
+            "dev_alloc_bytes": dev_alloc_bytes,
+            "dense_weights_bytes": dense_weights_bytes,
+            "subsys_vram_bytes": subsys_vram_bytes,
             "residual_vram_bytes": residual_vram_bytes,
             "exact_engine_breakdown": kv_mapped_bytes is not None,
             "kv_quant": kv_quant,
@@ -620,6 +663,7 @@ def build_breakdown(*, engine_info: dict | None, hardware: dict | None,
             "ram_row_ring_bytes": ram_row_ring_bytes,
             "ram_pool_bytes": ram_pool_bytes,
             "ram_other_engine_bytes": ram_other_engine_bytes,
+            "ram_mirror_covers_experts": ram_mirror_covers_experts,
             "exact_engine_ram": exact_ram,
             "vision_rss_bytes": vision_rss,
             "vision_device": vision_device,

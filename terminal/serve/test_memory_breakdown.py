@@ -153,6 +153,7 @@ class MemoryBreakdownTests(unittest.TestCase):
         app_js = (WEB / "app.js").read_text(encoding="utf-8")
         src = "\n".join([
             function_source(app_js, "decodeThrottleReasons"),
+            function_source(app_js, "fmtBytes"),
             function_source(app_js, "renderTierCol"),
             function_source(app_js, "renderMemoryBreakdown"),
         ])
@@ -199,6 +200,7 @@ console.log(JSON.stringify({{ t0, t1, hidden: els["mem-card"].hidden, sum: els["
     def test_ui_helpers_stacked_bars(self):
         app_js = (WEB / "app.js").read_text(encoding="utf-8")
         src = "\n".join([
+            function_source(app_js, "fmtBytes"),
             function_source(app_js, "renderTierCol"),
             function_source(app_js, "renderMemoryBreakdown"),
         ])
@@ -317,10 +319,45 @@ console.log(JSON.stringify({{ tiers: els["mem-tiers"].innerHTML, exp: els["mem-e
             )
         r = bd["ram"]
         self.assertTrue(r["exact_engine_ram"])
+        self.assertTrue(r["ram_mirror_covers_experts"])
         self.assertEqual(r["ram_experts_bytes"], 6 * GIB)
         self.assertEqual(r["ram_pinned_bytes"], 1 * GIB)
         self.assertEqual(r["ram_row_ring_bytes"], 256 * MIB)
-        self.assertEqual(r["ram_other_engine_bytes"], 10 * GIB - 7 * GIB - 256 * MIB)
+        # When mirror_blocks_ (ram_pinned_bytes) is active, it already holds offloaded experts: never double-count.
+        self.assertEqual(r["ram_other_engine_bytes"], 10 * GIB - 1 * GIB - 256 * MIB)
+
+    def test_build_breakdown_dev_allocs_and_ple_zero(self):
+        bd = memory_breakdown.build_breakdown(
+            engine_info={
+                "ple_direct": 0,
+                "mem_experts_bytes": 7 * GIB,
+                "mem_kv_bytes": 64 * MIB,
+                "mem_stage_bytes": 128 * MIB,
+                "mem_dmtp_bytes": 64 * MIB,
+                "mem_screen_bytes": 32 * MIB,
+                "mem_dev_alloc_bytes": 3 * GIB,
+                "mem_subsys_vram_bytes": 128 * MIB,
+            },
+            hardware={"gpu_mem_used": 11 * GIB, "gpu_mem_total": 12 * GIB},
+            cfg={"args": ["--ple-gguf", "ple.gguf", "--ple-direct"]},
+        )
+        v = bd["vram"]
+        self.assertEqual(v["dense_weights_bytes"], 3 * GIB - 96 * MIB)
+        self.assertEqual(v["subsys_vram_bytes"], 128 * MIB)
+        self.assertEqual(v["residual_vram_bytes"], 11 * GIB - (7 * GIB + 64 * MIB + 128 * MIB + 3 * GIB + 128 * MIB))
+        self.assertEqual(bd["ram"]["ple_mode"], "mmap")
+
+    def test_parse_engine_log_facts_head_fallback_on_large_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "big.log"
+            head = (
+                "strata-poly: loaded in 10.3 s; 6680 of 10496 routed experts in VRAM (7.3 GiB), 6 CPU threads\n"
+                "strata-poly: conversation disk cache: ready (C:\\cache, quota=4096 MiB, floor=3072 MiB, indexed=2)\n"
+            )
+            log.write_text(head + ("x" * 100000) + "\n", encoding="utf-8")
+            facts = memory_breakdown.parse_engine_log_facts(log, now=200.0)
+            self.assertEqual(facts["experts_total"], 10496)
+            self.assertEqual(facts["conv_cache_quota_mib"], 4096)
 
     def test_itl_ring_and_csv_export(self):
         ring = memory_breakdown.ItlRing(maxlen=100)

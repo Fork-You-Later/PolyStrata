@@ -546,6 +546,8 @@ struct VramBreakdown {
     uint64_t agg = 0;
     uint64_t dmtp = 0;
     uint64_t screen = 0;
+    uint64_t dev_allocs = 0;
+    uint64_t subsys = 0;
 };
 
 struct RamBreakdown {

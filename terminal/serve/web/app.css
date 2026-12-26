@@ -68,11 +68,13 @@ main { flex: 1; min-height: 0; display: flex; }
 .tier-col__big small { font-size: var(--st-fs-sm); font-weight: var(--st-fw-medium); color: var(--st-ink-muted); margin-left: 3px; }
 .mem-stack { display: flex; width: 100%; height: 10px; border-radius: var(--st-r-pill); overflow: hidden;
              background: var(--st-surface-2); gap: 2px; }
-.mem-seg { height: 100%; min-width: 3px; transition: width 320ms var(--st-ease); border-radius: 2px; }
+.mem-seg { height: 100%; min-width: 3px; transition: width 320ms var(--st-ease), filter 120ms var(--st-ease); border-radius: 2px; }
+.mem-seg:hover { filter: brightness(1.12); }
 .mem-seg--experts, .mem-dot--experts { background: var(--st-info); }
 .mem-seg--kv, .mem-dot--kv { background: var(--st-focus); }
+.mem-seg--dense, .mem-dot--dense { background: color-mix(in srgb, var(--st-focus) 72%, var(--st-info)); }
 .mem-seg--buffers, .mem-dot--buffers { background: color-mix(in srgb, var(--st-warn) 82%, var(--st-info)); }
-.mem-seg--other-vram, .mem-dot--other-vram { background: color-mix(in srgb, var(--st-focus) 72%, var(--st-info)); }
+.mem-seg--other-vram, .mem-dot--other-vram { background: color-mix(in srgb, var(--st-ink-muted) 62%, transparent); }
 .mem-seg--engine-ram, .mem-dot--engine-ram { background: var(--st-accent); }
 .mem-seg--vision, .mem-dot--vision { background: var(--st-warn); }
 .mem-seg--conv, .mem-dot--conv { background: color-mix(in srgb, var(--st-accent) 60%, var(--st-info)); }
@@ -135,30 +137,31 @@ main { flex: 1; min-height: 0; display: flex; }
 .tier-list li[data-tip] { cursor: help; }
 .tier-list__note { font-size: 11px; color: var(--st-ink-muted); margin-top: 2px; line-height: 1.4; }
 .tier-list__sep { border-top: 1px solid var(--st-line-soft); padding-top: 4px; margin-top: 2px; }
-/* Instant, crisp tooltips (avoids slow/tiny native Firefox title popups) */
-[data-tip] { position: relative; }
-[data-tip]:hover::after, [data-tip]:focus-visible::after {
-  content: attr(data-tip);
-  position: absolute;
-  left: 50%;
-  bottom: calc(100% + 7px);
-  transform: translateX(-50%);
-  width: max-content;
-  max-width: 270px;
+/* Instant, viewport-clamped floating tooltip (rendered via #st-tip; never clips in overflow containers) */
+[data-tip] { cursor: help; }
+.st-tip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  max-width: 290px;
   padding: 7px 10px;
   border-radius: var(--st-r-sm);
   background: var(--st-code-bg);
   color: var(--st-code-ink);
   border: 1px solid var(--st-line);
   box-shadow: var(--st-sh-pop);
-  font: 500 12px/1.4 var(--st-font);
+  font: 500 12px/1.45 var(--st-font);
   letter-spacing: 0;
   text-transform: none;
   text-align: left;
   white-space: normal;
   pointer-events: none;
-  z-index: 60;
+  z-index: 90;
+  opacity: 0;
+  transition: opacity 90ms var(--st-ease);
 }
+.st-tip[data-open="true"] { opacity: 1; }
+.tier-col__sub { font-size: 11px; color: var(--st-ink-muted); font-variant-numeric: tabular-nums; margin-top: -4px; }
 .mem-seg--stage, .mem-dot--stage { background: color-mix(in srgb, var(--st-warn) 80%, var(--st-accent)); }
 .mem-seg--prompt, .mem-dot--prompt { background: color-mix(in srgb, var(--st-info) 65%, var(--st-warn)); }
 .mem-seg--vpool, .mem-dot--vpool { background: color-mix(in srgb, var(--st-focus) 55%, var(--st-accent)); }
@@ -173,8 +176,8 @@ main { flex: 1; min-height: 0; display: flex; }
              background: var(--st-surface-2); border: 1px solid var(--st-line); font-size: var(--st-fs-xs);
              color: var(--st-ink-soft); font-variant-numeric: tabular-nums; }
 .prof-chip b { color: var(--st-ink); font-weight: var(--st-fw-bold); }
-.disk-share { display: inline-block; width: 56px; height: 5px; border-radius: var(--st-r-pill);
-              background: var(--st-bg); overflow: hidden; vertical-align: middle; margin-right: 6px; }
+.disk-share { display: inline-block; width: 56px; height: 6px; border-radius: var(--st-r-pill);
+              background: var(--st-surface-2); border: 1px solid var(--st-line-soft); overflow: hidden; vertical-align: middle; margin-right: 6px; }
 .disk-share__bar { display: block; height: 100%; background: var(--st-focus); border-radius: inherit; }
 .log-pre { margin: 0; padding: var(--st-s-3); background: var(--st-code-bg); color: var(--st-code-ink);
            border-radius: var(--st-r-md); font: 12px/1.55 var(--st-font-mono, ui-monospace, monospace);
@@ -338,6 +341,9 @@ main { flex: 1; min-height: 0; display: flex; }
 /* ---------------------------------------------------------------- narrow screens */
 /* tabs that do not fit the header (a narrow phone, or Images on) scroll instead of widening the page */
 .st-header .st-tabs { min-width: 0; overflow-x: auto; scrollbar-width: none; }
+@media (min-width: 956px) {
+  .st-header .st-tabs { flex-shrink: 0; }
+}
 @media (max-width: 1000px) {
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cc-bars { grid-template-columns: 1fr; }
@@ -395,7 +401,7 @@ a.st-header__brand:hover { color: var(--st-accent-text); text-decoration: none; 
    still shows the whole names), and up to 560px it takes the name's place: with the name and the list both in it, the row
    overflows a phone at 383-400px and 458-550px. */
 @media (max-width: 560px) { .st-header:has(#model-select:not([hidden])) .st-header__brand { display: none; } }
-.model-select{flex:0 1 auto;min-width:4rem;height:30px;max-width:280px;padding:0 var(--st-s-2);border-radius:var(--st-r-md);border:1px solid var(--st-line);background:var(--st-surface-2);color:var(--st-ink);font:inherit;font-size:var(--st-fs-sm)}
+.model-select{flex:0 1 240px;min-width:4rem;height:30px;max-width:240px;padding:0 var(--st-s-2);border-radius:var(--st-r-md);border:1px solid var(--st-line);background:var(--st-surface-2);color:var(--st-ink);font:inherit;font-size:var(--st-fs-sm);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .model-select:disabled{opacity:.6}
 /* Images tab (POST /v1/images/generations) */
 .img-form{display:flex;flex-direction:column;gap:12px}

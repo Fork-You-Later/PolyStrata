@@ -4809,12 +4809,14 @@ int serve(Session& ss) {
         const strata::poly::VramBreakdown vb = engine.vram_breakdown();
         std::printf(" mem_experts_bytes=%llu mem_kv_bytes=%llu mem_vpool_bytes=%llu"
                     " mem_stage_bytes=%llu mem_carry_bytes=%llu mem_prompt_bytes=%llu"
-                    " mem_work_bytes=%llu mem_agg_bytes=%llu mem_dmtp_bytes=%llu mem_screen_bytes=%llu",
+                    " mem_work_bytes=%llu mem_agg_bytes=%llu mem_dmtp_bytes=%llu mem_screen_bytes=%llu"
+                    " mem_dev_alloc_bytes=%llu mem_subsys_vram_bytes=%llu",
                     (unsigned long long) vb.experts, (unsigned long long) vb.kv,
                     (unsigned long long) vb.vpool, (unsigned long long) vb.stage,
                     (unsigned long long) vb.carry, (unsigned long long) vb.prompt,
                     (unsigned long long) vb.work, (unsigned long long) vb.agg,
-                    (unsigned long long) vb.dmtp, (unsigned long long) vb.screen);
+                    (unsigned long long) vb.dmtp, (unsigned long long) vb.screen,
+                    (unsigned long long) vb.dev_allocs, (unsigned long long) vb.subsys);
         const strata::poly::RamBreakdown rb = engine.ram_breakdown();
         std::printf(" mem_ram_experts_bytes=%llu mem_ram_pinned_bytes=%llu"
                     " mem_ram_cold_lut_bytes=%llu mem_ram_row_ring_bytes=%llu"

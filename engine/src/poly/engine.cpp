@@ -12951,6 +12951,8 @@ VramBreakdown Engine::vram_breakdown() const {
 #endif
         out.dmtp += (uint64_t) e->pre_alloc_dmtp_bytes_;
         out.screen += (uint64_t) e->pre_alloc_screen_bytes_;
+        out.dev_allocs += e->dev_alloc_bytes_;
+        out.subsys += e->subsystem_vram_bytes();
     }
     return out;
 }
