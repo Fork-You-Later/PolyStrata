@@ -125,6 +125,7 @@
 
           <div class="ctx-cc" id="cc-card">
             <div class="ctx-cc__head"><span class="ctx-cc__title">Conversation cache</span><span class="muted small" id="cc-sum"></span></div>
+            <div class="ctx-cc__meta muted small" id="cc-kv-meta"></div>
             <div class="cc-bars cc-bars--compact" id="cc-bars" hidden>
               <div><div class="bar-row"><span>Parked</span><span class="muted" id="cc-slots-text">&ndash;</span></div>
                 <div class="st-progress"><div class="st-progress__bar" id="cc-slots-bar" style="width:0%"></div></div></div>
@@ -144,9 +145,7 @@
         <div class="st-card gauge-card hl-scope" id="ram-card" hidden>
           <div class="req-head"><span class="card-title">System RAM</span></div>
           <div id="mem-ram-gauge"></div>
-          <div class="gauge-foot">
-            <div class="bar-row"><span>System RAM used</span><span class="muted" id="ram-text">&ndash;</span></div>
-            <div class="st-progress" id="ram-progress"><div class="st-progress__bar" id="ram-bar" style="width:0%"></div></div>
+          <div class="gauge-foot" id="swap-foot">
             <div class="bar-row" id="swap-row" hidden><span>System Swap</span><span class="muted" id="swap-text">&ndash;</span></div>
             <div class="st-progress" id="swap-progress" hidden><div class="st-progress__bar" id="swap-bar" style="width:0%"></div></div>
           </div>
@@ -162,12 +161,6 @@
         </div>
         <div class="expert-strip" id="mem-experts" hidden></div>
         <div class="mem-matrix" id="mem-matrix" hidden></div>
-        <div class="host-strip">
-          <div class="host-strip__item"><div class="bar-row"><span>Experts in VRAM</span><span class="muted" id="slots-text">&ndash;</span></div>
-            <div class="st-progress"><div class="st-progress__bar" id="slots-bar" style="width:0%"></div></div></div>
-          <div class="host-strip__item"><div class="bar-row"><span>GPU temperature</span><span class="muted" id="temp-text">&ndash;</span></div>
-            <div class="st-progress" data-tone="warn"><div class="st-progress__bar" id="temp-bar" style="width:0%"></div></div></div>
-        </div>
       </div>
 
       <div class="st-card disk-card hl-scope" id="disk-card" hidden>
@@ -309,18 +302,14 @@
         <span class="card-title">Model and engine</span>
         <dl class="facts" id="facts-engine"></dl>
       </div>
-      <div class="st-card ttrace-card" id="profile-card" data-open="false" hidden>
-        <div class="ttrace-head">
-          <button class="ttrace-toggle" id="profile-toggle" type="button" aria-expanded="false" aria-controls="profile-body">
-            <span class="ttrace-chev" aria-hidden="true">&#9656;</span>
-            <span class="card-title">Active Profile &amp; Flags</span>
-            <span class="muted small ttrace-meta" id="profile-meta">Click to inspect engine args &amp; env flags</span>
-          </button>
-        </div>
-        <div class="ttrace-body" id="profile-body" hidden>
-          <div class="prof-chips" id="profile-chips"></div>
-          <div class="table-wrap" id="profile-table-wrap"></div>
-        </div>
+      <div class="st-card" id="profile-card" hidden>
+        <div class="req-head"><span class="card-title">Active profile</span><span class="muted small" id="profile-meta"></span></div>
+        <div class="prof-chips" id="profile-chips"></div>
+        <dl class="facts" id="facts-profile"></dl>
+      </div>
+      <div class="st-card" id="flags-card" hidden>
+        <div class="req-head"><span class="card-title">Environment flags</span><span class="muted small" id="flags-sum"></span></div>
+        <div class="table-wrap flags-scroll" id="profile-table-wrap"></div>
       </div>
       <div class="st-card">
         <span class="card-title">This PC</span>

@@ -60,6 +60,10 @@ main { flex: 1; min-height: 0; display: flex; }
 .gauge-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--st-s-4); align-items: stretch; }
 .gauge-card { display: flex; flex-direction: column; gap: var(--st-s-2); min-width: 0; }
 .gauge-foot { margin-top: auto; padding-top: var(--st-s-2); border-top: 1px solid var(--st-line-soft); }
+.gauge-foot:has(> [hidden]:only-child), .gauge-foot:not(:has(> :not([hidden]))) { display: none; }
+.flags-scroll { max-height: 280px; overflow-y: auto; }
+.ctx-cc__meta { margin: -2px 0 2px; font-variant-numeric: tabular-nums; }
+.ctx-cc__meta:empty { display: none; }
 .gauge-card .ctx-gauge { margin: var(--st-s-1) auto var(--st-s-2); }
 .gauge-card .ctx-gauge__pct { font-size: 20px; }
 .gauge-card .ctx-gauge__label .muted { font-size: 11px; }
@@ -309,7 +313,7 @@ main { flex: 1; min-height: 0; display: flex; }
 .ctx-gauge__pct[data-tone="danger"] { color: var(--st-danger-text); }
 .ctx-note { margin: 0; text-align: center; }
 .ctx-gauge__label { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-                    font-size: var(--st-fs-xs); }
+                    font-size: var(--st-fs-xs); pointer-events: none; }
 .ctx-gauge__pct { font-weight: var(--st-fw-black); font-size: var(--st-fs-xl); line-height: 1.1; font-variant-numeric: tabular-nums; }
 .bar-row { display: flex; justify-content: space-between; font-size: var(--st-fs-sm); font-weight: var(--st-fw-medium);
            margin-top: var(--st-s-2); font-variant-numeric: tabular-nums; }

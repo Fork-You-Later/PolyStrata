@@ -521,8 +521,6 @@ console.log(JSON.stringify(out));
         self.assertIn('id="swap-text"', html)
         self.assertIn('id="swap-progress"', html)
         self.assertIn('id="swap-bar"', html)
-        self.assertLess(html.index('id="ram-progress"'), html.index('id="swap-row"'))
-        self.assertLess(html.index('id="swap-progress"'), html.index('id="temp-text"'))
 
         # Every --st-* var referenced by .bottleneck-banner rules must exist in tokens.css
         start = css.index(".bottleneck-banner")

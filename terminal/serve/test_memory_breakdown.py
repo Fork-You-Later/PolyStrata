@@ -225,7 +225,7 @@ console.log(JSON.stringify({{ vram: els["mem-vram-gauge"].innerHTML, ram: els["m
         out = json.loads(subprocess.check_output([NODE, "-e", script], text=True))
         self.assertIn("gauge-seg--experts", out["vram"])
         self.assertIn("data-hl=", out["vram"])
-        self.assertIn("gauge-seg--engine-ram", out["ram"])
+        self.assertIn("gauge-seg--experts", out["ram"])
         self.assertIn("data-hl=", out["ram"])
         self.assertIn("Model", out["disk"])
         self.assertIn("data-hl=", out["disk"])
@@ -518,6 +518,7 @@ const els = {{}};
 const $ = (id) => (els[id] ||= {{ hidden: false, textContent: "", innerHTML: "" }});
 const fmt = (n, d = 0) => Number(n).toFixed(d);
 const gb = (b, d = 1) => (b / 1073741824).toFixed(d);
+const facts = (el, rows) => {{ el.innerHTML = rows.filter((r) => r[1] != null).map((r) => r.join(":")).join("|"); }};
 let lastPromText = 'vllm:time_to_first_token_seconds_bucket{{le="0.5"}} 5\\nvllm:time_to_first_token_seconds_bucket{{le="1.0"}} 10\\nvllm:time_to_first_token_seconds_sum 4.0\\nvllm:time_to_first_token_seconds_count 10';
 let lastItl = {{ count: 20, p50_ms: 12.5, p95_ms: 18.0, p99_ms: 25.0, max_ms: 30.0 }};
 {src}
@@ -534,7 +535,7 @@ console.log(JSON.stringify({{
         out = subprocess.check_output([NODE, "-e", script], text=True)
         data = json.loads(out)
         self.assertIn("STRATA_TEST", data["prof"])
-        self.assertIn("nvfp4", data["chips"])
+        self.assertIn("mmap", data["chips"])
         self.assertIn("ITL p50", data["kpis"])
         self.assertIn("ITL (true)", data["whisker"])
 
