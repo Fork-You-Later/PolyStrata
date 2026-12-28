@@ -164,8 +164,13 @@
       </div>
 
       <div class="st-card disk-card hl-scope" id="disk-card" hidden>
-        <div class="req-head"><span class="card-title">NVMe Disk</span><span class="muted small" id="disk-sum"></span></div>
+        <div class="req-head"><span class="card-title">NVMe Disk <span class="muted small">(static files)</span></span><span class="muted small" id="disk-sum"></span></div>
         <div id="mem-disk"></div>
+      </div>
+
+      <div class="st-card dyn-card hl-scope" id="dyn-card" hidden>
+        <div class="req-head"><span class="card-title">Dynamic Storage</span><span class="muted small" id="dyn-sum"></span></div>
+        <div id="mem-dyn"></div>
       </div>
 
       <div class="st-card ops-card" id="ops-card" hidden>
@@ -304,7 +309,6 @@
       </div>
       <div class="st-card" id="profile-card" hidden>
         <div class="req-head"><span class="card-title">Active profile</span><span class="muted small" id="profile-meta"></span></div>
-        <div class="prof-chips" id="profile-chips"></div>
         <dl class="facts" id="facts-profile"></dl>
       </div>
       <div class="st-card" id="flags-card" hidden>

@@ -515,7 +515,7 @@ console.log(JSON.stringify({{ full, dense: els["mem-matrix"].innerHTML }}));
         ])
         script = f"""
 const els = {{}};
-const $ = (id) => (els[id] ||= {{ hidden: false, textContent: "", innerHTML: "" }});
+const $ = (id) => (els[id] ||= {{ hidden: false, textContent: "", innerHTML: "", dataset: {{}} }});
 const fmt = (n, d = 0) => Number(n).toFixed(d);
 const gb = (b, d = 1) => (b / 1073741824).toFixed(d);
 const facts = (el, rows) => {{ el.innerHTML = rows.filter((r) => r[1] != null).map((r) => r.join(":")).join("|"); }};
@@ -527,7 +527,7 @@ renderProfile(profile);
 renderWhiskerChart();
 console.log(JSON.stringify({{
   prof: els["profile-table-wrap"].innerHTML,
-  chips: els["profile-chips"].innerHTML,
+  chips: els["facts-profile"].innerHTML,
   kpis: els["ops-kpis"].innerHTML,
   whisker: els["ops-whisker"].innerHTML,
 }}));

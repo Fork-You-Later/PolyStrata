@@ -998,8 +998,8 @@ function renderGaugeTier(bigText, subText, total, parts, note, thresholds) {
   const valid = total > 0 ? parts.filter((p) => p.val > 0) : [];
   const C = 314.159, ARC = 235.619;
   let off = 0;
-  const arcs = valid.map((p, i) => {
-    const key = `${p.cls}-${i}`;
+  const arcs = valid.map((p) => {
+    const key = p.cls;
     const frac = Math.min(1, p.val / total);
     const len = frac * ARC;
     const pct = frac * 100;
@@ -1021,8 +1021,8 @@ function renderGaugeTier(bigText, subText, total, parts, note, thresholds) {
     `<div class="tier-limit tier-limit--${safe(t.tone || "ok")}" data-tip="${safe(t.tip || t.label)}">` +
     `<span class="tier-limit__dot"></span><span><strong>${safe(t.label)}</strong>${t.detail ? ` · ${safe(t.detail)}` : ""}</span></div>`
   ).join("");
-  const rows = valid.map((p, i) => {
-    const key = `${p.cls}-${i}`;
+  const rows = valid.map((p) => {
+    const key = p.cls;
     const pct = (100 * p.val) / total;
     const tipAttr = p.tip ? ` data-tip="${safe(p.tip)}"` : "";
     const clsAttr = p.sep ? ` class="tier-list__sep"` : "";
@@ -1041,59 +1041,86 @@ function renderGaugeTier(bigText, subText, total, parts, note, thresholds) {
 function renderDiskTier(total, parts, note, thresholds) {
   const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
   const valid = total > 0 ? parts.filter((p) => p.val > 0) : [];
-  const segs = valid.map((p, i) => {
-    const key = `${p.cls}-${i}`;
-    const pct = Math.min(100, (100 * p.val) / total);
-    return `<span class="mem-seg mem-seg--${safe(p.cls)}" data-hl="${safe(key)}" style="width:${pct.toFixed(2)}%" data-tip="${safe(p.label)}: ${safe(p.text)} (${fmt(pct, 1)}%)${p.tip ? " — " + safe(p.tip) : ""}"></span>`;
+  const C = 314.159, ARC = 235.619;
+  let off = 0;
+  const arcs = valid.map((p) => {
+    const key = p.cls;
+    const frac = Math.min(1, p.val / total);
+    const len = frac * ARC;
+    const pct = frac * 100;
+    const dashOff = (-off).toFixed(2);
+    off += len;
+    return `<circle class="gauge-seg gauge-seg--${safe(p.cls)}" data-hl="${safe(key)}" cx="60" cy="60" r="50" ` +
+      `stroke-dasharray="${len.toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${dashOff}" transform="rotate(135 60 60)" ` +
+      `data-tip="${safe(p.label)}: ${safe(p.text)} (${fmt(pct, 1)}%)${p.tip ? " — " + safe(p.tip) : ""}"/>`;
   }).join("");
-  const thList = Array.isArray(thresholds) ? thresholds.filter((t) => t && t.label) : [];
-  const limitRows = thList.map((t) =>
-    `<div class="tier-limit tier-limit--${safe(t.tone || "ok")}" data-tip="${safe(t.tip || t.label)}">` +
-    `<span class="tier-limit__dot"></span><span><strong>${safe(t.label)}</strong>${t.detail ? ` · ${safe(t.detail)}` : ""}</span></div>`
-  ).join("");
-  const rows = valid.map((p, i) => {
-    const key = `${p.cls}-${i}`;
+  const rows = valid.map((p) => {
+    const key = p.cls;
     const pct = (100 * p.val) / total;
     const tipAttr = p.tip ? ` data-tip="${safe(p.tip)}"` : "";
     const clsAttr = p.sep ? ` class="tier-list__sep"` : "";
     return `<li${clsAttr} data-hl="${safe(key)}"${tipAttr}><span class="mem-dot mem-dot--${safe(p.cls)}"></span><span class="tier-list__name">${safe(p.label)}</span>` +
       `<span class="tier-list__val">${safe(p.text)}</span><span class="tier-list__pct">${pct < 1 && pct > 0 ? "<1" : fmt(pct, 0)}%</span></li>`;
   }).join("");
-  return `<div class="disk-grid"><div><div class="mem-stack-wrap"><div class="mem-stack">${segs}</div></div>` +
-    (limitRows ? `<div class="tier-limits">${limitRows}</div>` : "") +
-    (note ? `<div class="tier-list__note">${safe(note)}</div>` : "") + `</div>` +
-    `<ul class="tier-list">${rows}</ul></div>`;
+  const bigStr = typeof fmtBytes === "function" ? fmtBytes(total) : `${gb(total)} GB`;
+  return `<div class="disk-grid"><div class="ctx-gauge"><svg class="st-gauge" viewBox="0 0 120 120" aria-hidden="true">` +
+    `<circle class="st-gauge__track" cx="60" cy="60" r="50" fill="none" stroke-width="10" stroke-linecap="round" ` +
+    `stroke-dasharray="${ARC.toFixed(2)} ${C.toFixed(2)}" transform="rotate(135 60 60)"/>${arcs}</svg>` +
+    `<div class="ctx-gauge__label"><span class="ctx-gauge__pct">${safe(bigStr)}</span><span class="muted">static files</span></div></div>` +
+    `<div><ul class="tier-list">${rows}</ul>${note ? `<div class="tier-list__note">${safe(note)}</div>` : ""}</div></div>`;
+}
+
+let activeHlKey = null;
+function applyActiveHighlight() {
+  if (typeof document === "undefined" || !document.querySelectorAll) return;
+  const scopes = document.querySelectorAll(".hl-scope");
+  if (!activeHlKey) {
+    scopes.forEach((s) => {
+      s.classList.remove("is-hl-active");
+      s.querySelectorAll(".is-hl").forEach((n) => n.classList.remove("is-hl"));
+    });
+    return;
+  }
+  // Highlight matching semantic component keys across ALL scopes (e.g., Experts/KV/Stage/Vision across VRAM + RAM + Dynamic).
+  scopes.forEach((s) => {
+    const matches = s.querySelectorAll(`[data-hl="${activeHlKey}"]`);
+    if (matches.length > 0) {
+      s.classList.add("is-hl-active");
+      s.querySelectorAll("[data-hl]").forEach((n) => n.classList.toggle("is-hl", n.getAttribute("data-hl") === activeHlKey));
+    } else {
+      s.classList.remove("is-hl-active");
+      s.querySelectorAll(".is-hl").forEach((n) => n.classList.remove("is-hl"));
+    }
+  });
 }
 
 (function bindHighlightScopes() {
   if (typeof document === "undefined" || !document.addEventListener) return;
-  let activeScope = null;
-  const clear = () => {
-    if (!activeScope) return;
-    activeScope.classList.remove("is-hl-active");
-    activeScope.querySelectorAll(".is-hl").forEach((n) => n.classList.remove("is-hl"));
-    activeScope = null;
-  };
   const activate = (el) => {
     const target = el && el.closest ? el.closest(".hl-scope [data-hl]") : null;
-    if (!target) { clear(); return; }
-    const scope = target.closest(".hl-scope");
+    if (!target) {
+      if (activeHlKey) { activeHlKey = null; applyActiveHighlight(); }
+      return;
+    }
     const key = target.getAttribute("data-hl");
-    if (!scope || !key) { clear(); return; }
-    if (activeScope && activeScope !== scope) clear();
-    activeScope = scope;
-    scope.classList.add("is-hl-active");
-    scope.querySelectorAll("[data-hl]").forEach((n) => n.classList.toggle("is-hl", n.getAttribute("data-hl") === key));
+    if (!key || key === activeHlKey) return;
+    activeHlKey = key;
+    applyActiveHighlight();
   };
   document.addEventListener("pointerover", (e) => activate(e.target));
   document.addEventListener("focusin", (e) => activate(e.target));
   document.addEventListener("pointerleave", (e) => {
-    if (activeScope && (e.target === activeScope || (e.target && e.target.closest && e.target.closest(".hl-scope") === activeScope))) {
-      const to = e.relatedTarget;
-      if (!to || !activeScope.contains(to)) clear();
+    if (!activeHlKey) return;
+    const to = e.relatedTarget;
+    if (!to || !to.closest || !to.closest(".hl-scope [data-hl]")) {
+      activeHlKey = null;
+      applyActiveHighlight();
     }
   }, true);
-  document.addEventListener("focusout", clear);
+  document.addEventListener("focusout", () => {
+    activeHlKey = null;
+    applyActiveHighlight();
+  });
 })();
 
 function renderTierCol(label, bigHtml, total, parts, note, thresholds) {
@@ -1135,35 +1162,39 @@ function renderProfile(p) {
   const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
   const meta = $("profile-meta");
   if (meta) meta.textContent = p.display_name || "";
-  const chipsEl = $("profile-chips");
-  if (chipsEl) {
-    const pills = [
-      ["PLE", p.ple_mode || "–"],
-      ["KV blocks", p.kv_block_cache || "off"],
-      ["Reserve", p.vram_reserve_mib != null ? `${fmt(p.vram_reserve_mib)} MiB` : null],
-      ["Batch", p.batch != null ? fmt(p.batch) : "1"],
-      ["MTP", p.batch_mtp || (p.draft_head_q4 ? "q4 head" : null)],
-      ["Threads", p.threads != null ? fmt(p.threads) : null],
-    ].filter((r) => r[1] != null);
-    chipsEl.innerHTML = pills.map(([k, v]) => `<span class="prof-chip"><span>${safe(k)}</span><b>${safe(v)}</b></span>`).join("");
-  }
-  if ($("facts-profile")) {
-    facts($("facts-profile"), [
+  const fp = $("facts-profile");
+  if (fp) {
+    const profRows = [
+      ["PLE mode", p.ple_mode || null],
+      ["KV block cache", p.kv_block_cache || null],
+      ["VRAM reserve", p.vram_reserve_mib != null ? `${fmt(p.vram_reserve_mib)} MiB` : null],
+      ["Parallel batch", p.batch != null ? fmt(p.batch) : null],
+      ["MTP mode", p.batch_mtp || (p.draft_head_q4 ? "q4 head" : null)],
+      ["CPU threads", p.threads != null ? fmt(p.threads) : null],
       ["Shared prefix budget", p.shared_prefix_mib != null ? `${fmt(p.shared_prefix_mib)} MiB` : null],
       ["Conv cache RAM / Disk", `${p.conv_cache_mib != null ? `${fmt(p.conv_cache_mib)} MiB` : "off"} / ${p.conv_cache_disk_mib != null ? `${fmt(p.conv_cache_disk_mib)} MiB` : "off"}`],
       ["Conv min-free floor", p.conv_cache_min_free_mib != null ? `${fmt(p.conv_cache_min_free_mib)} MiB` : null],
       ["Conv cache dir", p.conv_cache_dir || null, Boolean(p.conv_cache_dir)],
-    ]);
+    ];
+    const sig = JSON.stringify(profRows);
+    if (fp.dataset.sig !== sig) {
+      fp.dataset.sig = sig;
+      facts(fp, profRows);
+    }
   }
   const wrap = $("profile-table-wrap");
   if (!wrap) return;
   const flags = Array.isArray(p.env_flags) ? p.env_flags : [];
   if ($("flags-sum")) $("flags-sum").textContent = `${fmt(flags.length)} set`;
-  wrap.innerHTML = flags.length
-    ? `<table class="st-table"><thead><tr><th>Env flag</th><th class="num">Value</th></tr></thead><tbody>` +
-      flags.map((f) => `<tr><td><code>${safe(f.name)}</code></td><td class="num small">${safe(f.value)}</td></tr>`).join("") +
-      `</tbody></table>`
-    : `<p class="muted small">No custom STRATA_* environment flags set.</p>`;
+  const fSig = JSON.stringify(flags);
+  if (wrap.dataset.sig !== fSig) {
+    wrap.dataset.sig = fSig;
+    wrap.innerHTML = flags.length
+      ? `<table class="st-table"><thead><tr><th>Env flag</th><th class="num">Value</th></tr></thead><tbody>` +
+        flags.map((f) => `<tr><td><code>${safe(f.name)}</code></td><td class="num small">${safe(f.value)}</td></tr>`).join("") +
+        `</tbody></table>`
+      : `<p class="muted small">No custom STRATA_* environment flags set.</p>`;
+  }
 }
 
 function renderItl(itl) {
@@ -1485,12 +1516,12 @@ function renderMemoryBreakdown(mb, engineInfo) {
     ramCard.hidden = true;
   }
 
-  // 3. NVMe Disk — standalone card with hover-linked horizontal bar
+  // 3. NVMe Disk — static model files ONLY (ring gauge matching Context fill / VRAM / RAM)
   const diskItems = Array.isArray(d.items) ? d.items : [];
   const convUsed = Math.max(0, d.conv_cache_used_bytes || 0);
   const diskQuota = Math.max(0, d.conv_cache_quota_bytes || 0);
-  const diskTotal = (d.total_bytes || 0) + convUsed;
-  if (diskTotal > 0 && (diskEl || tiersEl)) {
+  const staticTotal = d.total_bytes || 0;
+  if (staticTotal > 0 && (diskEl || tiersEl)) {
     const clsMap = {model: "model", ple: "ple", mmproj: "vision", draft: "draft", draft_vocab: "buffers", ngram: "ngram", expert_profile: "sys", shared_prefix: "conv"};
     const tipMap = {
       model: "Primary GGUF weights file on disk.",
@@ -1508,36 +1539,56 @@ function renderMemoryBreakdown(mb, engineInfo) {
       cls: clsMap[it.key] || "sys",
       tip: `${tipMap[it.key] || ""}${it.name ? ` (${it.name})` : ""}`.trim(),
     }));
-    if (convUsed > 0) {
-      const gInfo = Array.isArray(d.conv_cache_groups) && d.conv_cache_groups[0]
-        ? ` · ${fmt(d.conv_cache_groups[0].tokens || 0)} tok`
-        : "";
-      dParts.push({label: "Conv cache (used)", val: convUsed, text: fmtB(convUsed), cls: "conv", tip: `Saved conversation states on disk (${fmt(d.conv_cache_files || 0)} file${d.conv_cache_files === 1 ? "" : "s"}${gInfo}${diskQuota ? ` of ${fmtB(diskQuota)} quota` : ""}).`, sep: true});
-    }
-    const dNote = diskQuota > 0 ? `Conv disk cache: ${fmtB(convUsed)} / ${fmtB(diskQuota)} quota (${fmt(d.conv_cache_files || 0)} file${d.conv_cache_files === 1 ? "" : "s"}).` : "";
-    const dThresh = [];
-    if (diskQuota > 0) {
-      const qPct = (100 * convUsed) / diskQuota;
-      const tone = qPct >= 98 ? "danger" : qPct >= 85 ? "warn" : "ok";
-      const stateTxt = qPct >= 98 ? "at limit (evicting oldest)" : qPct >= 85 ? "near limit" : "headroom OK";
-      dThresh.push({
-        posPct: null,
-        label: `Conv quota ${fmt(qPct, 0)}%`,
-        detail: stateTxt,
-        tone,
-        tip: `Conversation disk cache is using ${fmtB(convUsed)} of its ${fmtB(diskQuota)} quota (--conversation-cache-disk-mib). When full, oldest saved conversations are evicted.`,
-      });
-    }
     if (diskEl) {
       if (diskCard) diskCard.hidden = false;
-      if (diskSum) diskSum.textContent = convUsed > 0 ? `${gb(diskTotal)} GB total (${gb(d.total_bytes || 0)} GB files + ${fmtB(convUsed)} cache)` : `${gb(d.total_bytes || 0)} GB files`;
-      diskEl.innerHTML = renderDiskTier(diskTotal, dParts, dNote, dThresh);
+      if (diskSum) diskSum.textContent = `${fmt(dParts.length)} file${dParts.length === 1 ? "" : "s"} · ${gb(staticTotal)} GB`;
+      diskEl.innerHTML = renderDiskTier(staticTotal, dParts, "", []);
     }
-    if (tiersEl) legacyCols.push(renderTierCol("NVMe Disk", `${fmtB(diskTotal).replace(/ (GB|MB|KB|B)$/, "<small>$1</small>")}`, diskTotal, dParts, dNote, dThresh));
+    if (tiersEl) legacyCols.push(renderTierCol("NVMe Disk", `${fmtB(staticTotal).replace(/ (GB|MB|KB|B)$/, "<small>$1</small>")}`, staticTotal, dParts, "", []));
   } else if (diskCard) {
     diskCard.hidden = true;
   }
   if (tiersEl) tiersEl.innerHTML = legacyCols.join("");
+
+  // 4. Dynamic Storage — all changing runtime stores (GPU VRAM, System RAM, Conv RAM, Conv NVMe)
+  const dynCard = $("dyn-card"), dynEl = $("mem-dyn"), dynSum = $("dyn-sum");
+  if (dynEl) {
+    const dynItems = [];
+    const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
+    if (v.gpu_total_bytes > 0) {
+      const pct = Math.min(100, (100 * (v.gpu_used_bytes || 0)) / v.gpu_total_bytes);
+      dynItems.push({hl: "experts", cls: "experts", label: "GPU VRAM (active)", val: `${gb(v.gpu_used_bytes || 0)} / ${gb(v.gpu_total_bytes, 0)} GB`, pct, tone: pct > 95 ? "danger" : pct > 88 ? "warn" : ""});
+    }
+    if (r.system_total_bytes > 0) {
+      const pct = Math.min(100, (100 * (r.system_used_bytes || 0)) / r.system_total_bytes);
+      dynItems.push({hl: "sys", cls: "sys", label: "System RAM (active)", val: `${gb(r.system_used_bytes || 0)} / ${gb(r.system_total_bytes, 0)} GB`, pct, tone: pct > 92 ? "danger" : ""});
+    }
+    if (r.conversation_cache_budget_bytes > 0) {
+      const ccU = Math.max(0, r.conversation_cache_bytes || 0);
+      const pct = Math.min(100, (100 * ccU) / r.conversation_cache_budget_bytes);
+      dynItems.push({hl: "conv", cls: "conv", label: "Conv cache (RAM)", val: `${fmtB(ccU)} / ${fmtB(r.conversation_cache_budget_bytes)}`, pct, tone: pct > 92 ? "warn" : ""});
+    }
+    if (diskQuota > 0 || convUsed > 0) {
+      const pct = diskQuota > 0 ? Math.min(100, (100 * convUsed) / diskQuota) : 100;
+      dynItems.push({hl: "conv", cls: "conv", label: "Conv cache (NVMe)", val: diskQuota > 0 ? `${fmtB(convUsed)} / ${fmtB(diskQuota)}` : fmtB(convUsed), pct, tone: pct >= 98 ? "danger" : pct >= 85 ? "warn" : ""});
+    }
+    const io = mb.io || {};
+    const dMeta = [];
+    if (io.read_bytes_total != null) dMeta.push(`<span><strong>Session read:</strong> ${safe(fmtB(io.read_bytes_total))}${io.read_bytes_per_s != null ? ` (${safe(fmtB(io.read_bytes_per_s))}/s)` : ""}</span>`);
+    if (io.write_bytes_total != null && io.write_bytes_total > 0) dMeta.push(`<span><strong>Write:</strong> ${safe(fmtB(io.write_bytes_total))}${io.write_bytes_per_s != null ? ` (${safe(fmtB(io.write_bytes_per_s))}/s)` : ""}</span>`);
+    if (d.conv_cache_files != null && d.conv_cache_files > 0) dMeta.push(`<span><strong>Parked files:</strong> ${fmt(d.conv_cache_files)}</span>`);
+    if (dynItems.length || dMeta.length) {
+      if (dynCard) dynCard.hidden = false;
+      if (dynSum) dynSum.textContent = "Live runtime allocations & caches";
+      dynEl.innerHTML = `<div class="dyn-grid">` + dynItems.map((it) =>
+        `<div class="dyn-item" data-hl="${safe(it.hl)}"><div class="dyn-item__head"><span class="dyn-item__label"><span class="mem-dot mem-dot--${safe(it.cls)}"></span>${safe(it.label)}</span>` +
+        `<span class="dyn-item__val">${safe(it.val)}</span></div>` +
+        `<div class="st-progress"${it.tone ? ` data-tone="${it.tone}"` : ""}><div class="st-progress__bar" style="width:${it.pct.toFixed(1)}%"></div></div></div>`
+      ).join("") + `</div>` + (dMeta.length ? `<div class="dyn-meta">${dMeta.join("")}</div>` : "");
+    } else if (dynCard) {
+      dynCard.hidden = true;
+    }
+  }
 
   const expEl = $("mem-experts");
   if (expEl) {
@@ -1558,6 +1609,7 @@ function renderMemoryBreakdown(mb, engineInfo) {
 
   if (typeof renderPlacementMatrix === "function") renderPlacementMatrix(mb, engineInfo);
   if (typeof renderProfile === "function") renderProfile(mb.profile);
+  if (typeof applyActiveHighlight === "function") applyActiveHighlight();
 }
 
 function renderPlacementMatrix(mb, engineInfo) {
@@ -1726,7 +1778,6 @@ function renderAbout(eng, hw, st) {
     ["Engine", eng.version ? `v${eng.version}` : "built from source"],
     ["Context", eng.max_context ? `${fmt(eng.max_context)} tokens` : null],
     ["KV cache", kv ? `${kv}${eng.kv_resident ? `, streamed: ${fmt(eng.kv_resident)} positions per layer in VRAM, the rest in RAM` : ", all in VRAM"}` : null],
-    ["Experts in VRAM", eng.expert_slots ? `${fmt(eng.expert_slots)} (${gb((eng.expert_cache_mib || 0) * 1048576)} GB)` : null],
     // #5080: the MTP line only when the MTP is the drafter (eng.drafting, strata_control/drafting.py engine_info; an engine too old to say had only the MTP)
     ["Speculation", eng.spec && (eng.drafting == null || eng.drafting === "mtp") ? `MTP drafts up to ${Math.max(0, (eng.mtp_max || eng.spec) - 1)} tokens${eng.lookup ? ", prompt lookup on" : ""}` : null],
     ["Images", eng.images ? "on" : "off"],
@@ -2549,17 +2600,19 @@ $("lang").onchange = async () => {
     const r = target.getBoundingClientRect();
     const tw = tip.offsetWidth, th = tip.offsetHeight;
     const pad = 8;
-    const inGaugeCard = Boolean(target.closest && target.closest(".gauge-card, .ctx-gauge"));
-    let left = r.left + r.width / 2 - tw / 2;
+    const inGaugeCard = target.closest && target.closest(".gauge-card, .ctx-card, .disk-card");
+    const anchorEl = inGaugeCard ? (inGaugeCard.querySelector(".ctx-gauge, .mem-stack") || target) : target;
+    const ar = anchorEl.getBoundingClientRect();
+    let left = ar.left + ar.width / 2 - tw / 2;
     left = Math.max(pad, Math.min(window.innerWidth - tw - pad, left));
     let top;
     if (inGaugeCard) {
-      // Keep the tooltip below the hovered arc/row so it never covers the ring gauge.
-      top = r.bottom + 8;
-      if (top + th + pad > window.innerHeight) top = Math.max(pad, r.top - th - 8);
+      // Anchor tooltip just above the ring/bar itself so it never covers the circle or dances across legend rows.
+      top = ar.top - th - 6;
+      if (top < pad) top = Math.min(window.innerHeight - th - pad, ar.bottom + 8);
     } else {
-      top = r.top - th - 8;
-      if (top < pad) top = Math.min(window.innerHeight - th - pad, r.bottom + 8);
+      top = ar.top - th - 8;
+      if (top < pad) top = Math.min(window.innerHeight - th - pad, ar.bottom + 8);
     }
     tip.style.left = `${Math.round(left)}px`;
     tip.style.top = `${Math.round(top)}px`;
