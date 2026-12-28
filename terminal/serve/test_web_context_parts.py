@@ -102,7 +102,6 @@ process.stdout.write(JSON.stringify({cached: seg('cached'), read: seg('read'), a
             "const els = {}; const $ = (id) => (els[id] ||= {id, textContent: '', innerHTML: '', hidden: true, dataset: {}, style: {}, attrs: {},\n"
             "  setAttribute(k, v) { this.attrs[k] = v; }, classList: {set: new Set(), toggle(c, on) { on ? this.set.add(c) : this.set.delete(c); }}});\n"
             "const kfmt = (n) => String(n); const ctxfmt = (n) => String(n); const fmt = (n) => String(n);\n"
-            "const safe = (s) => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;');\n"
             + function_source(app, "slotContextParts") + function_source(app, "renderContextSlots")
             + """
 const out = {};

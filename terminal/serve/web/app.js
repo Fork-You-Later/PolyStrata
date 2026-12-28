@@ -673,6 +673,7 @@ function slotContextParts(s, ctx) {
 function renderContextSlots(live, eng) {
   const wrap = $("ctx-slots");
   if (!wrap) return;
+  const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
   const slots = Array.isArray(live && live.slots) ? live.slots : [];
   const active = slots.filter((s) => s && s.state && s.state !== "idle");
   if (active.length < 2) {
