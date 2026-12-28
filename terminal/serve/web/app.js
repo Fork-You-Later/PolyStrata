@@ -978,13 +978,21 @@ function fmtBytes(b) {
   return `${fmt(b, 0)} B`;
 }
 
-function renderTierCol(label, bigHtml, total, parts, note) {
+function renderTierCol(label, bigHtml, total, parts, note, thresholds) {
   const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
   const valid = total > 0 ? parts.filter((p) => p.val > 0) : [];
   const segs = valid.map((p) => {
     const pct = Math.min(100, (100 * p.val) / total);
     return `<span class="mem-seg mem-seg--${safe(p.cls)}" style="width:${pct.toFixed(2)}%" data-tip="${safe(p.label)}: ${safe(p.text)} (${fmt(pct, 1)}%)${p.tip ? " — " + safe(p.tip) : ""}"></span>`;
   }).join("");
+  const thList = Array.isArray(thresholds) ? thresholds.filter((t) => t && t.label) : [];
+  const ticks = thList.filter((t) => typeof t.posPct === "number" && t.posPct >= 0 && t.posPct <= 100).map((t) =>
+    `<span class="mem-thresh mem-thresh--${safe(t.tone || "ok")}" style="left:${t.posPct.toFixed(2)}%" data-tip="${safe(t.tip || t.label)}"></span>`
+  ).join("");
+  const limitRows = thList.map((t) =>
+    `<div class="tier-limit tier-limit--${safe(t.tone || "ok")}" data-tip="${safe(t.tip || t.label)}">` +
+    `<span class="tier-limit__dot"></span><span><strong>${safe(t.label)}</strong>${t.detail ? ` · ${safe(t.detail)}` : ""}</span></div>`
+  ).join("");
   const rows = valid.map((p) => {
     const pct = (100 * p.val) / total;
     const tipAttr = p.tip ? ` data-tip="${safe(p.tip)}"` : "";
@@ -994,8 +1002,9 @@ function renderTierCol(label, bigHtml, total, parts, note) {
   }).join("");
   return `<div class="tier-col"><div class="tier-col__head"><span class="tier-col__label">${safe(label)}</span></div>` +
     `<div class="tier-col__big">${bigHtml}</div>` +
-    `<div class="mem-stack">${segs}</div>` +
+    `<div class="mem-stack-wrap"><div class="mem-stack">${segs}</div>${ticks}</div>` +
     `<ul class="tier-list">${rows}</ul>` +
+    (limitRows ? `<div class="tier-limits">${limitRows}</div>` : "") +
     (note ? `<div class="tier-list__note">${safe(note)}</div>` : "") + `</div>`;
 }
 
@@ -1219,7 +1228,23 @@ function renderMemoryBreakdown(mb, engineInfo) {
         );
         vNote = "Aggregate view — restart with rebuilt strata-poly.exe for exact KV / buffer split.";
       }
-      cols.push(renderTierCol("GPU VRAM", `${gb(v.gpu_used_bytes || 0)}<small>/ ${gb(v.gpu_total_bytes, 0)} GB</small>`, v.gpu_total_bytes, vParts, vNote));
+      const prof = mb.profile || {};
+      const vThresh = [];
+      if (prof.vram_reserve_mib > 0) {
+        const resB = prof.vram_reserve_mib * 1048576;
+        const vFree = Math.max(0, v.gpu_total_bytes - (v.gpu_used_bytes || 0));
+        const headB = vFree - resB;
+        const tone = headB < 0 ? "danger" : headB < 256 * 1048576 ? "warn" : "ok";
+        const detail = headB >= 0 ? `+${fmtB(headB)} headroom` : `${fmtB(-headB)} below reserve`;
+        vThresh.push({
+          posPct: Math.max(0, Math.min(100, 100 - (100 * resB) / v.gpu_total_bytes)),
+          label: `Reserve ${fmtB(resB)}`,
+          detail,
+          tone,
+          tip: `--vram-reserve-mib ${fmt(prof.vram_reserve_mib)}: VRAM kept free so WDDM/desktop doesn't spill GPU memory to RAM. Current free: ${fmtB(vFree)}.`,
+        });
+      }
+      cols.push(renderTierCol("GPU VRAM", `${gb(v.gpu_used_bytes || 0)}<small>/ ${gb(v.gpu_total_bytes, 0)} GB</small>`, v.gpu_total_bytes, vParts, vNote, vThresh));
     }
     // 2. System RAM — fine-grained Engine RSS split when strata-poly reports mem_ram_*_bytes
     if (r.system_total_bytes > 0) {
@@ -1296,7 +1321,25 @@ function renderMemoryBreakdown(mb, engineInfo) {
       } else {
         rParts.push({label: "Free", val: freeB, text: fmtB(freeB), cls: "free", tip: "Unallocated physical RAM.", sep: true});
       }
-      cols.push(renderTierCol("System RAM", `${gb(r.system_used_bytes || 0)}<small>/ ${gb(r.system_total_bytes, 0)} GB</small>`, r.system_total_bytes, rParts, rNote));
+      const prof = mb.profile || {};
+      const rThresh = [];
+      if (prof.conv_cache_min_free_mib > 0) {
+        const floorB = prof.conv_cache_min_free_mib * 1048576;
+        // strata-poly checks effective_host_avail_bytes() = Windows Available RAM (OS Standby + Free zeroed).
+        const availB = freeB;
+        const headB = availB - floorB;
+        const tone = headB < 0 ? "danger" : headB < 1073741824 ? "warn" : "ok";
+        const detail = headB >= 0 ? `${fmtB(availB)} avail` : `${fmtB(-headB)} below floor`;
+        const keepNote = prof.ram_keep_gib ? ` Note: STRATA_RAM_KEEP_GIB=${prof.ram_keep_gib} is used by upstream strata (not strata-poly); strata-poly enforces --conversation-cache-min-free-mib.` : "";
+        rThresh.push({
+          posPct: Math.max(0, Math.min(100, 100 - (100 * floorB) / r.system_total_bytes)),
+          label: `Min-free floor ${fmtB(floorB)}`,
+          detail,
+          tone,
+          tip: `--conversation-cache-min-free-mib ${fmt(prof.conv_cache_min_free_mib)}: when Available RAM (OS Standby + Free zeroed) drops below this floor, parked RAM conversations evict to NVMe disk.${keepNote}`,
+        });
+      }
+      cols.push(renderTierCol("System RAM", `${gb(r.system_used_bytes || 0)}<small>/ ${gb(r.system_total_bytes, 0)} GB</small>`, r.system_total_bytes, rParts, rNote, rThresh));
     }
     // 3. NVMe Disk — single source of truth (duplicate bottom table removed)
     const diskItems = Array.isArray(d.items) ? d.items : [];
@@ -1328,7 +1371,20 @@ function renderMemoryBreakdown(mb, engineInfo) {
         dParts.push({label: "Conv cache (used)", val: convUsed, text: fmtB(convUsed), cls: "conv", tip: `Saved conversation states on disk (${fmt(d.conv_cache_files || 0)} file${d.conv_cache_files === 1 ? "" : "s"}${gInfo}${diskQuota ? ` of ${fmtB(diskQuota)} quota` : ""}).`, sep: true});
       }
       const dNote = diskQuota > 0 ? `Conv disk cache: ${fmtB(convUsed)} / ${fmtB(diskQuota)} quota (${fmt(d.conv_cache_files || 0)} file${d.conv_cache_files === 1 ? "" : "s"}).` : "";
-      cols.push(renderTierCol("NVMe Disk", `${fmtB(diskTotal).replace(/ (GB|MB|KB|B)$/, "<small>$1</small>")}`, diskTotal, dParts, dNote));
+      const dThresh = [];
+      if (diskQuota > 0) {
+        const qPct = (100 * convUsed) / diskQuota;
+        const tone = qPct >= 98 ? "danger" : qPct >= 85 ? "warn" : "ok";
+        const stateTxt = qPct >= 98 ? "at limit (evicting oldest)" : qPct >= 85 ? "near limit" : "headroom OK";
+        dThresh.push({
+          posPct: null,
+          label: `Conv quota ${fmt(qPct, 0)}%`,
+          detail: stateTxt,
+          tone,
+          tip: `Conversation disk cache is using ${fmtB(convUsed)} of its ${fmtB(diskQuota)} quota (--conversation-cache-disk-mib). When full, oldest saved conversations are evicted.`,
+        });
+      }
+      cols.push(renderTierCol("NVMe Disk", `${fmtB(diskTotal).replace(/ (GB|MB|KB|B)$/, "<small>$1</small>")}`, diskTotal, dParts, dNote, dThresh));
     }
     tiersEl.innerHTML = cols.join("");
   }
