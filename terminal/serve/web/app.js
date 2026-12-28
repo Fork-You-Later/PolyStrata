@@ -2724,23 +2724,43 @@ $("lang").onchange = async () => {
     if (r.width === 0 && r.height === 0) return;
     const tw = tip.offsetWidth, th = tip.offsetHeight;
     const pad = 8;
+    const visible = (el) => {
+      if (!el) return false;
+      const b = el.getBoundingClientRect();
+      return b.width > 0 || b.height > 0;
+    };
     const ccCard = target.closest && target.closest("#cc-card");
-    const inGaugeCard = !ccCard && (target.closest && target.closest(".gauge-card, .ctx-card, .disk-card"));
-    const anchorEl = ccCard
-      ? (ccCard.querySelector(".mem-stack") || target)
-      : (inGaugeCard ? (inGaugeCard.querySelector(".ctx-gauge, .mem-stack, .mem-waffle") || target) : target);
+    const hlKey = target.getAttribute("data-hl");
+    const hlScope = target.closest && target.closest(".hl-scope");
+    let anchorEl = target;
+    if (target.closest && (target.closest(".mem-seg") || target.closest(".ctx-slot__bar") || target.closest(".ctx-mini-slot"))) {
+      // Hovering a specific horizontal bar segment or slot gauge/bar: anchor right above it.
+      anchorEl = target.closest(".ctx-mini-slot") || target;
+    } else if (target.closest && target.closest(".mem-waffle__cell")) {
+      anchorEl = target.closest(".mem-waffle") || target;
+    } else if (ccCard) {
+      const ccBar = ccCard.querySelector(".mem-stack");
+      anchorEl = visible(ccBar) ? ccBar : target;
+    } else if (hlScope && hlKey && target.closest && target.closest(".tier-list, .ctx-legend")) {
+      // Hovering a legend list row: anchor over its matching visible bar segment, else visible gauge/grid.
+      const seg = Array.from(hlScope.querySelectorAll(`.mem-seg[data-hl="${hlKey}"]`)).find(visible);
+      if (seg) {
+        anchorEl = seg;
+      } else {
+        const g = Array.from(hlScope.querySelectorAll(".mem-waffle, .ctx-gauge, .mem-stack, .ctx-slots-grid")).find(visible);
+        anchorEl = g || target;
+      }
+    } else if (target.closest && target.closest(".gauge-card, .ctx-card, .disk-card")) {
+      const card = target.closest(".gauge-card, .ctx-card, .disk-card");
+      const g = Array.from(card.querySelectorAll(".mem-waffle, .ctx-gauge, .mem-stack")).find(visible);
+      anchorEl = g || target;
+    }
+    if (!visible(anchorEl)) anchorEl = target;
     const ar = anchorEl.getBoundingClientRect();
     let left = ar.left + ar.width / 2 - tw / 2;
     left = Math.max(pad, Math.min(window.innerWidth - tw - pad, left));
-    let top;
-    if (ccCard || inGaugeCard) {
-      // Anchor tooltip just above the card's own bar/ring/grid so it never jumps to another widget.
-      top = ar.top - th - 6;
-      if (top < pad) top = Math.min(window.innerHeight - th - pad, ar.bottom + 8);
-    } else {
-      top = ar.top - th - 8;
-      if (top < pad) top = Math.min(window.innerHeight - th - pad, ar.bottom + 8);
-    }
+    let top = ar.top - th - 6;
+    if (top < pad) top = Math.min(window.innerHeight - th - pad, ar.bottom + 8);
     tip.style.left = `${Math.round(left)}px`;
     tip.style.top = `${Math.round(top)}px`;
   };
