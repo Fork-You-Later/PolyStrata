@@ -287,6 +287,10 @@ main { flex: 1; min-height: 0; display: flex; }
 .mem-bar-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
 .mem-bar-head strong { font-size: var(--st-fs-xl); font-weight: var(--st-fw-black); line-height: 1.1; color: var(--st-ink); }
 .mem-bar-head span { font-size: var(--st-fs-xs); color: var(--st-ink-muted); }
+.io-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--st-s-2) var(--st-s-4); }
+.io-stat { display: flex; flex-direction: column; gap: 2px; padding: var(--st-s-2) var(--st-s-3); border-radius: var(--st-r-sm); background: var(--st-surface-2); border: 1px solid var(--st-line-soft); cursor: help; }
+.io-stat__k { font-size: 11px; color: var(--st-ink-muted); text-transform: uppercase; letter-spacing: .04em; }
+.io-stat__v { font-size: var(--st-fs-sm); font-weight: var(--st-fw-medium); color: var(--st-ink); font-variant-numeric: tabular-nums; }
 .mem-matrix { display: flex; flex-direction: column; gap: 8px; padding-top: var(--st-s-3);
               border-top: 1px solid var(--st-line-soft); }
 .mem-matrix__head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--st-s-3);

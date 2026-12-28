@@ -1580,31 +1580,43 @@ function renderMemoryBreakdown(mb, engineInfo) {
   }
   if (tiersEl) tiersEl.innerHTML = legacyCols.join("");
 
-  // 4. Caches & Dynamic NVMe column inside the unified Dynamic Storage card (no duplicate RAM/VRAM bars)
+  // 4. Merged Conversation Cache (RAM + NVMe) ring gauge + compact I/O & Host KV details
+  const ccGaugeEl = $("cc-combined-gauge");
   const dynCard = $("dyn-card"), dynEl = $("mem-dyn");
-  if (dynEl) {
-    const dynItems = [];
-    const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
-    if (diskQuota > 0 || convUsed > 0) {
-      const pct = diskQuota > 0 ? Math.min(100, (100 * convUsed) / diskQuota) : 100;
-      dynItems.push({hl: "conv", cls: "conv", label: "Conv cache (NVMe)", val: diskQuota > 0 ? `${fmtB(convUsed)} / ${fmtB(diskQuota)}` : fmtB(convUsed), pct, tone: pct >= 98 ? "danger" : pct >= 85 ? "warn" : ""});
+  if (ccGaugeEl) {
+    const ccData = (typeof lastMetrics !== "undefined" && lastMetrics && lastMetrics.conversation_cache) || {};
+    const ramBudget = Math.max(0, r.conversation_cache_budget_bytes || (ccData.budget_mib ? ccData.budget_mib * 1048576 : 0));
+    const ramUsed = Math.max(0, r.conversation_cache_bytes || ccData.bytes || 0);
+    const totalBudget = ramBudget + diskQuota;
+    if (totalBudget > 0) {
+      const totalUsed = ramUsed + convUsed;
+      const pct = Math.round((100 * totalUsed) / totalBudget);
+      const freeCC = Math.max(0, totalBudget - totalUsed);
+      const slotsTxt = ccData.slots ? ` · ${fmt(ccData.parked || 0)}/${fmt(ccData.slots)} slots` : "";
+      const filesTxt = d.conv_cache_files ? ` · ${fmt(d.conv_cache_files)} file${d.conv_cache_files === 1 ? "" : "s"}` : "";
+      const ccParts = [
+        {label: `RAM cache${slotsTxt}`, val: ramUsed, text: `${fmtB(ramUsed)} / ${fmtB(ramBudget)}`, cls: "conv", tip: "Live parked conversations held in host RAM (--conversation-cache-mib / --conversation-cache-slots, default 4 slots)."},
+        {label: `NVMe cache${filesTxt}`, val: convUsed, text: `${fmtB(convUsed)} / ${fmtB(diskQuota)}`, cls: "ple", tip: "Persisted POLYCNV1 conversation files on SSD (--conversation-cache-disk-mib; byte-quota bounded, no fixed slot cap)."},
+        {label: "Free budget", val: freeCC, text: fmtB(freeCC), cls: "free", tip: "Remaining combined RAM + NVMe conversation cache budget.", sep: true},
+      ];
+      ccGaugeEl.innerHTML = renderGaugeTier(`${pct}%`, `${fmtB(totalUsed)} / ${fmtB(totalBudget)}`, totalBudget, ccParts, "", []);
+    } else {
+      ccGaugeEl.innerHTML = `<p class="muted small">Conversation cache budget not configured.</p>`;
     }
+  }
+  if (dynEl) {
+    const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
+    const dynItems = [];
     if (r.ram_host_kv_bytes > 0) {
       const kvRef = Math.max(r.ram_host_kv_bytes, (v.kv_mapped_bytes || 0) + r.ram_host_kv_bytes);
       dynItems.push({hl: "kv", cls: "kv", label: "Host KV cache (RAM)", val: fmtB(r.ram_host_kv_bytes), pct: Math.min(100, (100 * r.ram_host_kv_bytes) / kvRef), tone: ""});
     }
-    const io = mb.io || {};
-    const dMeta = [];
-    if (d.conv_cache_files != null && d.conv_cache_files > 0) dMeta.push(`<span><strong>Parked files (NVMe):</strong> ${fmt(d.conv_cache_files)}</span>`);
-    if (io.read_bytes_total != null) dMeta.push(`<span><strong>Session read:</strong> ${safe(fmtB(io.read_bytes_total))}${io.read_bytes_per_s != null ? ` (${safe(fmtB(io.read_bytes_per_s))}/s)` : ""}</span>`);
-    if (io.write_bytes_total != null && io.write_bytes_total > 0) dMeta.push(`<span><strong>Write:</strong> ${safe(fmtB(io.write_bytes_total))}${io.write_bytes_per_s != null ? ` (${safe(fmtB(io.write_bytes_per_s))}/s)` : ""}</span>`);
-    if (r.standby_bytes != null && r.standby_bytes > 0) dMeta.push(`<span><strong>OS Standby:</strong> ${safe(fmtB(r.standby_bytes))} warm</span>`);
     if (dynCard) dynCard.hidden = false;
-    dynEl.innerHTML = (dynItems.length ? `<div class="dyn-grid">` + dynItems.map((it) =>
+    dynEl.innerHTML = dynItems.length ? `<div class="dyn-grid">` + dynItems.map((it) =>
       `<div class="dyn-item" data-hl="${safe(it.hl)}"><div class="dyn-item__head"><span class="dyn-item__label"><span class="mem-dot mem-dot--${safe(it.cls)}"></span>${safe(it.label)}</span>` +
       `<span class="dyn-item__val">${safe(it.val)}</span></div>` +
       `<div class="st-progress"${it.tone ? ` data-tone="${it.tone}"` : ""}><div class="st-progress__bar" style="width:${it.pct.toFixed(1)}%"></div></div></div>`
-    ).join("") + `</div>` : "") + (dMeta.length ? `<div class="dyn-meta">${dMeta.join("")}</div>` : "");
+    ).join("") + `</div>` : "";
   }
 
   const expEl = $("mem-experts");
@@ -1632,123 +1644,53 @@ function renderMemoryBreakdown(mb, engineInfo) {
 function renderPlacementMatrix(mb, engineInfo) {
   const el = $("mem-matrix");
   if (!el) return;
-  const v = mb.vram || {}, r = mb.ram || {}, d = mb.disk || {}, ex = mb.experts || {}, io = mb.io || {};
+  const io = mb.io || {}, vio = mb.vision_io || {};
   const eng = engineInfo && typeof engineInfo === "object" ? engineInfo : {};
+  const cc = (typeof lastMetrics !== "undefined" && lastMetrics && lastMetrics.conversation_cache) || {};
   const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
   const fmtB = typeof fmtBytes === "function" ? fmtBytes : (b) => `${gb(b)} GB`;
-  const diskByKey = {};
-  for (const it of (Array.isArray(d.items) ? d.items : [])) {
-    if (it && it.key && it.bytes > 0) diskByKey[it.key] = (diskByKey[it.key] || 0) + it.bytes;
+
+  const stats = [];
+  if (io.startup_read_bytes != null) {
+    stats.push(["Startup load read", fmtB(io.startup_read_bytes), "Bytes read by strata-poly.exe during initial model/PLE/vocab loading."]);
+  }
+  if (io.runtime_read_bytes != null) {
+    const rate = io.read_bytes_per_s != null ? ` (${fmtB(io.read_bytes_per_s)}/s)` : "";
+    const peak = io.peak_read_bytes_per_s > 0 ? ` · peak ${fmtB(io.peak_read_bytes_per_s)}/s` : "";
+    const iops = io.read_iops > 0 ? ` · ${fmt(io.read_iops, io.read_iops < 10 ? 1 : 0)} IOPS` : "";
+    stats.push(["Runtime reads (post-load)", `${fmtB(io.runtime_read_bytes)}${rate}${peak}${iops}`, "Engine file reads after startup (conv-cache restores, cold PLE/expert reads)."]);
+  }
+  if (io.runtime_write_bytes != null || io.write_bytes_total > 0) {
+    const wTot = io.runtime_write_bytes != null ? io.runtime_write_bytes : io.write_bytes_total;
+    const rate = io.write_bytes_per_s != null ? ` (${fmtB(io.write_bytes_per_s)}/s)` : "";
+    stats.push(["Runtime writes", `${fmtB(wTot)}${rate}`, "Bytes written by strata-poly.exe after startup (logs, conv-cache saves, expert profile)."]);
+  }
+  if (vio.read_bytes_total > 0) {
+    stats.push(["Vision (mmproj) read", fmtB(vio.read_bytes_total), "Bytes read by the separate strata-vision process."]);
+  }
+  const pt = eng.ple_table;
+  if (pt && pt.rows_asked > 0) {
+    const hitPct = ((100 * (pt.row_cache_hits || 0)) / pt.rows_asked).toFixed(1);
+    stats.push(["PLE direct reads", `${fmtB(pt.ssd_read_bytes || 0)} · ${fmt(pt.ssd_reads || 0)} ops · ${hitPct}% hit`, "Live --ple-direct NVMe reads and row-cache hit rate."]);
+  }
+  if (cc.enabled && cc.evictions != null) {
+    stats.push(["Conv cache RAM evictions", fmt(cc.evictions), "Parked RAM conversations evicted due to slot cap, RAM budget, or --conversation-cache-min-free-mib."]);
+  }
+  const hk = eng.host_kv_block_cache;
+  if (hk && hk.calls > 0) {
+    stats.push(["Host KV misses / bypass", `${fmt(hk.missed || 0)} miss · ${fmt(hk.bypassed || 0)} bypass (${fmt(hk.calls)} calls)`, "CPU-side chunked KV block cache lookup misses and bypassed tokens."]);
   }
 
-  const rows = [];
-  // 1. MoE experts (auto-hidden on dense models)
-  if (ex.total > 0 && ex.vram != null) {
-    const off = Math.max(0, ex.offloaded != null ? ex.offloaded : (ex.total - ex.vram));
-    const pctGpu = ((100 * ex.vram) / ex.total).toFixed(0);
-    const vramTxt = v.expert_cache_bytes > 0 ? `${fmtB(v.expert_cache_bytes)} (${fmt(ex.vram)} · ${pctGpu}%)` : `${fmt(ex.vram)} (${pctGpu}%)`;
-    const ramTxt = r.ram_mirror_covers_experts && r.ram_pinned_bytes > 0
-      ? `${fmtB(r.ram_pinned_bytes)} pinned mirror (${fmt(off)} on CPU)`
-      : (r.ram_experts_bytes > 0 ? `${fmtB(r.ram_experts_bytes)} (${fmt(off)} on CPU)` : (off > 0 ? `${fmt(off)} on CPU` : "–"));
-    const diskTxt = diskByKey.model ? `in ${fmtB(diskByKey.model)} GGUF` : "–";
-    rows.push({comp: "Experts", vram: vramTxt, ram: ramTxt, disk: diskTxt, note: ex.cpu_threads ? `${fmt(ex.cpu_threads)} CPU threads` : ""});
-  }
-  // 2. Dense & MTP weights
-  if (v.dense_weights_bytes > 0 || v.mtp_dense_bytes > 0) {
-    const parts = [];
-    if (v.dense_weights_bytes > 0) parts.push(`${fmtB(v.dense_weights_bytes)} dense`);
-    if (v.mtp_dense_bytes > 0) parts.push(`${fmtB(v.mtp_dense_bytes)} MTP`);
-    rows.push({comp: v.mtp_dense_bytes > 0 ? "Dense & MTP" : "Dense weights", vram: parts.join(" + "), ram: "–", disk: diskByKey.model ? `in ${fmtB(diskByKey.model)} GGUF` : "–", note: ""});
-  }
-  // 3. KV cache
-  if (v.kv_mapped_bytes > 0 || r.ram_host_kv_bytes > 0) {
-    const hk = eng.host_kv_block_cache;
-    const hkStat = hk && hk.calls > 0
-      ? ` · ${fmt(hk.calls)} calls${hk.missed ? `, ${fmt(hk.missed)} miss` : ""}`
-      : "";
-    rows.push({
-      comp: `KV cache${v.kv_quant ? ` (${v.kv_quant})` : ""}`,
-      vram: v.kv_mapped_bytes > 0 ? fmtB(v.kv_mapped_bytes) : "–",
-      ram: r.ram_host_kv_bytes > 0 ? `${fmtB(r.ram_host_kv_bytes)} host${hkStat}` : "–",
-      disk: "–",
-      note: v.max_context ? `max ctx ${fmt(v.max_context)}` : "",
-    });
-  }
-  // 4. PLE / Engram (auto-hidden when model has no PLE)
-  if (r.ple_mode === "mmap" || r.ple_mode === "direct" || diskByKey.ple > 0) {
-    const pt = eng.ple_table;
-    let ramTxt = "–";
-    if (r.ple_mode === "mmap") ramTxt = "active pages in RSS · rest in Standby";
-    else if (r.ple_mode === "direct") ramTxt = "direct NVMe (minimal RAM)";
-    let noteTxt = "";
-    if (pt && pt.rows_asked > 0) {
-      const hitPct = ((100 * (pt.row_cache_hits || 0)) / pt.rows_asked).toFixed(1);
-      noteTxt = `${hitPct}% row hit · ${fmt(pt.ssd_reads || 0)} SSD reads${pt.collect_wait_ms ? ` · ${fmt(pt.collect_wait_ms, 1)} ms wait` : ""}`;
-    }
-    const diskBytes = diskByKey.ple || r.ram_ple_mapped_bytes || 0;
-    rows.push({comp: "PLE / Engram", vram: "–", ram: ramTxt, disk: diskBytes > 0 ? fmtB(diskBytes) : "–", note: noteTxt});
-  }
-  // 5. Vision (mmproj) (auto-hidden when no vision encoder configured)
-  if (diskByKey.mmproj > 0 || r.vision_alive) {
-    const onGpu = r.vision_device === "gpu";
-    const status = r.vision_alive ? (r.vision_rss_bytes ? `${fmtB(r.vision_rss_bytes)} active` : "active") : "standby (loads on image)";
-    rows.push({
-      comp: "Vision (mmproj)",
-      vram: onGpu ? status : "–",
-      ram: !onGpu ? status : "–",
-      disk: diskByKey.mmproj > 0 ? fmtB(diskByKey.mmproj) : "–",
-      note: onGpu && r.vision_elastic_mib ? `${fmt(r.vision_elastic_mib)} MiB elastic` : "",
-    });
-  }
-  // 6. Conversation cache (auto-hidden when unused)
-  if (r.conversation_cache_bytes > 0 || d.conv_cache_used_bytes > 0) {
-    const diskTxt = d.conv_cache_used_bytes > 0
-      ? `${fmtB(d.conv_cache_used_bytes)}${d.conv_cache_quota_bytes ? ` / ${fmtB(d.conv_cache_quota_bytes)}` : ""}`
-      : "–";
-    rows.push({
-      comp: "Conv cache",
-      vram: "–",
-      ram: r.conversation_cache_bytes > 0 ? fmtB(r.conversation_cache_bytes) : "0 B",
-      disk: diskTxt,
-      note: d.conv_cache_files ? `${fmt(d.conv_cache_files)} file${d.conv_cache_files === 1 ? "" : "s"}` : "",
-    });
-  }
-
-  const meta = [];
-  if (io && io.read_bytes_total != null) {
-    const rRate = io.read_bytes_per_s != null ? `${fmtB(io.read_bytes_per_s)}/s` : "–";
-    const extras = [`${fmtB(io.read_bytes_total)} total`];
-    if (io.peak_read_bytes_per_s > 0) extras.push(`peak ${fmtB(io.peak_read_bytes_per_s)}/s`);
-    if (io.read_iops > 0) extras.push(`${fmt(io.read_iops, io.read_iops < 10 ? 1 : 0)} IOPS`);
-    if (io.avg_read_kb > 0) extras.push(`avg ${fmt(io.avg_read_kb, io.avg_read_kb < 10 ? 1 : 0)} KB`);
-    meta.push(`<span data-tip="Current engine session disk read throughput and total (resets on engine restart)."><strong>Disk read:</strong> ${safe(rRate)} (${safe(extras.join(" · "))})</span>`);
-  }
-  if (io && io.write_bytes_total != null && io.write_bytes_total > 0) {
-    const wRate = io.write_bytes_per_s != null ? `${fmtB(io.write_bytes_per_s)}/s` : "–";
-    const wExtras = [`${fmtB(io.write_bytes_total)} total`];
-    if (io.peak_write_bytes_per_s > 0) wExtras.push(`peak ${fmtB(io.peak_write_bytes_per_s)}/s`);
-    meta.push(`<span data-tip="Current engine session disk write throughput and total (resets on engine restart)."><strong>Write:</strong> ${safe(wRate)} (${safe(wExtras.join(" · "))})</span>`);
-  }
-  if (r.standby_bytes != null && r.standby_bytes > 0) {
-    meta.push(`<span><strong>OS Standby:</strong> ${safe(fmtB(r.standby_bytes))} warm file cache</span>`);
-  }
-
-  if (!rows.length && !meta.length) {
+  if (!stats.length) {
     el.hidden = true;
     el.innerHTML = "";
     return;
   }
   el.hidden = false;
-  const tbody = rows.map((rw) =>
-    `<tr><td class="comp">${safe(rw.comp)}</td>` +
-    `<td class="${rw.vram === "–" ? "empty" : ""}">${safe(rw.vram)}</td>` +
-    `<td class="${rw.ram === "–" ? "empty" : ""}">${safe(rw.ram)}</td>` +
-    `<td class="${rw.disk === "–" ? "empty" : ""}">${safe(rw.disk)}</td>` +
-    `<td class="muted">${safe(rw.note || "")}</td></tr>`
+  const rows = stats.map(([k, v, tip]) =>
+    `<div class="io-stat" data-tip="${safe(tip)}"><span class="io-stat__k">${safe(k)}</span><span class="io-stat__v">${safe(v)}</span></div>`
   ).join("");
-  el.innerHTML = `<div class="mem-matrix__head"><span class="mem-matrix__title">Where everything lives</span>` +
-    (meta.length ? `<div class="mem-matrix__meta">${meta.join("")}</div>` : "") + `</div>` +
-    (rows.length ? `<div class="mem-matrix__wrap"><table class="mem-matrix__grid"><thead><tr><th>Component</th><th>GPU VRAM</th><th>System RAM</th><th>NVMe Disk</th><th>Live detail</th></tr></thead><tbody>${tbody}</tbody></table></div>` : "");
+  el.innerHTML = `<div class="io-stat-grid">${rows}</div>`;
 }
 
 function renderSwap(hw) {

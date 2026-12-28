@@ -99,6 +99,8 @@ _proc_io_lock = threading.Lock()
 _proc_io_prev: dict[int, tuple[float, int, int, int, int]] = {}
 _session_io = {
     "last_pid": None,
+    "startup_read_bytes": None,
+    "startup_write_bytes": None,
     "peak_read_bps": 0,
     "peak_write_bps": 0,
 }
@@ -111,6 +113,8 @@ def reset_io_session() -> None:
         _proc_io_prev.clear()
         _session_io.update({
             "last_pid": None,
+            "startup_read_bytes": None,
+            "startup_write_bytes": None,
             "peak_read_bps": 0,
             "peak_write_bps": 0,
         })
@@ -229,8 +233,18 @@ def engine_io_snapshot(proc, *, now: float | None = None) -> dict:
         if _session_io["last_pid"] != pid:
             _proc_io_prev.clear()
             _session_io["last_pid"] = pid
+            _session_io["startup_read_bytes"] = rb
+            _session_io["startup_write_bytes"] = wb
             _session_io["peak_read_bps"] = 0
             _session_io["peak_write_bps"] = 0
+        startup_rb = _session_io["startup_read_bytes"]
+        startup_wb = _session_io["startup_write_bytes"]
+        if startup_rb is None:
+            startup_rb = rb
+            _session_io["startup_read_bytes"] = rb
+        if startup_wb is None:
+            startup_wb = wb
+            _session_io["startup_write_bytes"] = wb
 
         prev = _proc_io_prev.get(pid)
         _proc_io_prev[pid] = (ts, rb, wb, rc, wc)
@@ -262,6 +276,10 @@ def engine_io_snapshot(proc, *, now: float | None = None) -> dict:
     return {
         "read_bytes_total": rb,
         "write_bytes_total": wb,
+        "startup_read_bytes": startup_rb,
+        "startup_write_bytes": startup_wb,
+        "runtime_read_bytes": max(0, rb - startup_rb),
+        "runtime_write_bytes": max(0, wb - startup_wb),
         "read_ops_total": rc,
         "write_ops_total": wc,
         "read_bytes_per_s": read_bps,
@@ -912,6 +930,20 @@ def build_breakdown(*, engine_info: dict | None, hardware: dict | None,
 
     ram_lists = system_ram_standby_bytes()
     eng_io = engine_io_snapshot(getattr(engine_obj, "proc", None)) if engine_obj is not None else {}
+    vis_io = {}
+    if vision_alive and vision_obj is not None:
+        vproc = getattr(vision_obj, "proc", None)
+        vpid = getattr(vproc, "pid", None)
+        if isinstance(vpid, int) and vpid > 0:
+            try:
+                import psutil  # type: ignore
+                vc = psutil.Process(vpid).io_counters()
+                vis_io = {
+                    "read_bytes_total": int(getattr(vc, "read_bytes", 0)),
+                    "write_bytes_total": int(getattr(vc, "write_bytes", 0)),
+                }
+            except Exception:
+                vis_io = {}
 
     return {
         "vram": {
@@ -977,6 +1009,7 @@ def build_breakdown(*, engine_info: dict | None, hardware: dict | None,
             "ple_mode": ple_mode,
         },
         "io": eng_io or None,
+        "vision_io": vis_io or None,
         "experts": {
             "vram": experts_vram,
             "total": experts_total,

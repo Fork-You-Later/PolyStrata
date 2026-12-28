@@ -159,19 +159,18 @@
             </div>
           </div>
           <div class="dyn-col hl-scope" id="cache-col">
-            <div class="dyn-col__title">Caches &amp; Dynamic NVMe</div>
-            <div id="mem-dyn"></div>
+            <div class="dyn-col__title">Conversation Cache (RAM + NVMe)</div>
+            <div id="cc-combined-gauge"></div>
             <div class="ctx-cc ctx-cc--flush" id="cc-card">
               <div class="ctx-cc__head"><span class="muted small" id="cc-sum"></span></div>
               <div class="cc-bars cc-bars--compact" id="cc-bars" hidden>
-                <div><div class="bar-row"><span>Parked (RAM)</span><span class="muted" id="cc-slots-text">&ndash;</span></div>
-                  <div class="st-progress"><div class="st-progress__bar" id="cc-slots-bar" style="width:0%"></div></div></div>
-                <div><div class="bar-row"><span>RAM memory</span><span class="muted" id="cc-mem-text">&ndash;</span></div>
-                  <div class="st-progress"><div class="st-progress__bar" id="cc-mem-bar" style="width:0%"></div></div></div>
+                <span id="cc-slots-text" hidden></span><span id="cc-slots-bar" hidden></span>
+                <span id="cc-mem-text" hidden></span><span id="cc-mem-bar" hidden></span>
               </div>
               <dl class="facts facts--compact" id="cc-facts"></dl>
               <p class="muted small cc-note" id="cc-note"></p>
             </div>
+            <div id="mem-dyn"></div>
           </div>
         </div>
       </div>
@@ -179,7 +178,7 @@
       <div class="st-card mem-card" id="mem-card" hidden>
         <div class="req-head">
           <div class="req-head-left">
-            <span class="card-title">Placement &amp; Residency</span>
+            <span class="card-title">Residency, I/O &amp; Evictions</span>
           </div>
           <span class="muted small" id="mem-sum"></span>
         </div>
