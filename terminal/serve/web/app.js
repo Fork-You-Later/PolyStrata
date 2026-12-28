@@ -650,6 +650,67 @@ function contextParts(live, eng, last, on) {
           tone: ctx > 0 && used > ctx ? "danger" : pct != null && pct >= 85 ? "warn" : "",
           now: on === "reading" ? "read" : on === "generating" ? "answer" : null, queued: on === "queued"};
 }
+function slotContextParts(s, ctx) {
+  const p = s.prompt_tokens || 0;
+  const isReading = s.state === "reading";
+  const isActive = isReading || s.state === "decoding" || s.state === "generating" || s.state === "paused";
+  let cached = 0, read = 0, answer = 0;
+  if (isActive) {
+    cached = Math.min(Math.max(0, s.reused || 0), p);
+    read = isReading
+      ? Math.min(Math.max(0, (s.prompt_read || 0) - cached), Math.max(0, p - cached))
+      : Math.max(0, p - cached);
+    answer = isReading ? 0 : Math.max(0, s.generated || 0);
+  } else {
+    cached = Math.max(0, s.held_tokens || 0);
+  }
+  const used = cached + read + answer;
+  const scale = ctx > 0 && used > ctx ? ctx / used : 1;
+  const pct = ctx ? Math.round(Math.min(1, used / ctx) * 100) : null;
+  return {ctx, cached, read, answer, used, free: Math.max(0, ctx - used), scale, pct, isActive,
+          tone: ctx > 0 && used > ctx ? "danger" : pct != null && pct >= 85 ? "warn" : ""};
+}
+function renderContextSlots(live, eng) {
+  const wrap = $("ctx-slots");
+  if (!wrap) return;
+  const slots = Array.isArray(live && live.slots) ? live.slots : [];
+  const active = slots.filter((s) => s && s.state && s.state !== "idle");
+  if (active.length < 2) {
+    wrap.hidden = true;
+    wrap.innerHTML = "";
+    return;
+  }
+  const ctx = (eng && eng.max_context) || 0;
+  const waiting = (live && live.waiting) || 0;
+  const headText = `${active.length} / ${slots.length} active${waiting > 0 ? ` · ${waiting} waiting` : ""}`;
+  const stateLabel = (st) => st === "reading" ? "Reading" : st === "paused" ? "Paused" : (st === "decoding" || st === "generating") ? "Generating" : "Idle";
+  const rows = slots.map((s) => {
+    const p = slotContextParts(s, ctx);
+    const label = s.replica != null ? `R${s.replica} · Slot ${s.slot}` : `Slot ${s.slot}`;
+    const st = s.state || "idle";
+    const pctStr = p.pct == null ? "–" : `${p.pct}%`;
+    const valStr = p.isActive
+      ? (ctx ? `${kfmt(p.used)} / ${ctxfmt(ctx)} (${pctStr})` : kfmt(p.used))
+      : (p.cached ? `${kfmt(p.cached)} held` : "empty");
+    const segW = (v) => ctx > 0 && v > 0 ? `${(v * p.scale / ctx * 100).toFixed(2)}%` : "0%";
+    const speed = s.tok_s != null ? ` · ${fmt(s.tok_s)} tok/s` : "";
+    const elapsed = s.elapsed_s != null ? ` · ${s.elapsed_s.toFixed(1)}s` : "";
+    const tip = p.isActive
+      ? `${label} (${stateLabel(st)}): cached ${kfmt(p.cached)}, reading ${kfmt(p.read)}, answer ${kfmt(p.answer)}, free ${kfmt(p.free)}${speed}${elapsed}`
+      : `${label} (Idle): ${p.cached ? `${kfmt(p.cached)} held prefix tokens` : "no held prefix"}`;
+    const toneAttr = p.tone ? ` data-tone="${p.tone}"` : "";
+    return `<div class="ctx-slot">` +
+      `<div class="ctx-slot__meta"><span class="ctx-slot__name"><span>${safe(label)}</span><span class="ctx-slot__state ctx-slot__state--${safe(st)}">${stateLabel(st)}</span></span>` +
+      `<span class="ctx-slot__val"${toneAttr}>${safe(valStr)}</span></div>` +
+      `<div class="ctx-slot__bar" data-tip="${safe(tip)}">` +
+      `<span class="ctx-slot__seg ctx-slot__seg--cached" data-hl="cached" style="width:${segW(p.cached)}"></span>` +
+      `<span class="ctx-slot__seg ctx-slot__seg--read" data-hl="read" style="width:${segW(p.read)}"></span>` +
+      `<span class="ctx-slot__seg ctx-slot__seg--answer" data-hl="answer" style="width:${segW(p.answer)}"></span>` +
+      `</div></div>`;
+  }).join("");
+  wrap.innerHTML = `<div class="ctx-slots__head"><span class="ctx-slots__title">Active slots</span><span class="muted small">${safe(headText)}</span></div>${rows}`;
+  wrap.hidden = false;
+}
 function renderContext(live, eng, last, on) {
   const c = contextParts(live, eng, last, on), ARC = 235.6;
   let at = 0;
@@ -668,6 +729,7 @@ function renderContext(live, eng, last, on) {
     $(`ctx-row-${k}`).classList.toggle("is-now", c.now === k);
   }
   $("ctx-note").hidden = !c.queued;
+  if (typeof renderContextSlots === "function") renderContextSlots(live, eng);
 }
 function renderMonitor(live, hw, st, eng, h, last, requests, totals, kept, bottleneck) {
   // model state

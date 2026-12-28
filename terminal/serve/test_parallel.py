@@ -657,10 +657,11 @@ class PickSlot(unittest.TestCase):
     def test_slots_view(self):
         e = self.engine(2)
         e.slot_held[1] = [1, 2]
-        e.slot_live[0] = {"slot": 0, "state": "decoding", "prompt_tokens": 9, "generated": 4,
+        e.slot_live[0] = {"slot": 0, "state": "decoding", "prompt_tokens": 9, "prompt_reused": 4, "generated": 4,
                           "started": time.time() - 2, "first_token": time.time() - 1}
         v = e.slots_view()
         self.assertEqual(v[0]["state"], "decoding")
+        self.assertEqual(v[0]["reused"], 4)
         self.assertEqual(v[0]["generated"], 4)
         self.assertEqual(v[1], {"slot": 1, "state": "idle", "held_tokens": 2})
 

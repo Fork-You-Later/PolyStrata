@@ -370,6 +370,24 @@ main { flex: 1; min-height: 0; display: flex; }
 .ctx-gauge__pct[data-tone="warn"] { color: var(--st-warn-text); }
 .ctx-gauge__pct[data-tone="danger"] { color: var(--st-danger-text); }
 .ctx-note { margin: 0; text-align: center; }
+.ctx-slots { margin-top: var(--st-s-1); padding-top: var(--st-s-2); border-top: 1px solid var(--st-line-soft); display: flex; flex-direction: column; gap: 6px; }
+.ctx-slots__head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--st-s-2); flex-wrap: wrap; }
+.ctx-slots__title { font-size: var(--st-fs-xs); font-weight: var(--st-fw-bold); text-transform: uppercase; letter-spacing: .05em; color: var(--st-ink-muted); }
+.ctx-slot { display: flex; flex-direction: column; gap: 3px; }
+.ctx-slot__meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: var(--st-fs-xs); font-variant-numeric: tabular-nums; }
+.ctx-slot__name { display: inline-flex; align-items: center; gap: 6px; font-weight: var(--st-fw-bold); color: var(--st-ink); min-width: 0; }
+.ctx-slot__state { font-weight: var(--st-fw-medium); color: var(--st-ink-muted); font-size: 11px; }
+.ctx-slot__state--reading { color: var(--st-accent-text, var(--st-accent)); }
+.ctx-slot__state--decoding, .ctx-slot__state--generating { color: var(--st-info-text, var(--st-info)); }
+.ctx-slot__state--paused { color: var(--st-warn-text); }
+.ctx-slot__val { color: var(--st-ink-muted); white-space: nowrap; }
+.ctx-slot__val[data-tone="warn"] { color: var(--st-warn-text); font-weight: var(--st-fw-bold); }
+.ctx-slot__val[data-tone="danger"] { color: var(--st-danger-text); font-weight: var(--st-fw-bold); }
+.ctx-slot__bar { display: flex; width: 100%; height: 6px; border-radius: 999px; background: var(--st-surface-2); overflow: hidden; cursor: help; }
+.ctx-slot__seg { height: 100%; transition: width 300ms var(--st-ease); }
+.ctx-slot__seg--cached { background: var(--st-accent); }
+.ctx-slot__seg--read { background: color-mix(in srgb, var(--st-accent) 65%, black); }
+.ctx-slot__seg--answer { background: var(--st-info); }
 .ctx-gauge__label { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
                     font-size: var(--st-fs-xs); pointer-events: none; }
 .ctx-gauge__pct { font-weight: var(--st-fw-black); font-size: var(--st-fs-xl); line-height: 1.1; font-variant-numeric: tabular-nums; }

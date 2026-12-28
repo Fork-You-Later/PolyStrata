@@ -94,6 +94,45 @@ process.stdout.write(JSON.stringify({cached: seg('cached'), read: seg('read'), a
                     "Tokens of the answer written so far.", "Room left in this model&rsquo;s context window."):
             self.assertIn(f'title="{tip}"', html)
         self.assertIn(">Waiting in the queue</p>", html)
+        self.assertIn('id="ctx-slots"', html)
+
+    def test_multi_agent_slots_render_when_two_or_more_active(self):
+        app = (WEB / "app.js").read_text(encoding="utf-8")
+        script = (
+            "const els = {}; const $ = (id) => (els[id] ||= {id, textContent: '', innerHTML: '', hidden: true, dataset: {}, style: {}, attrs: {},\n"
+            "  setAttribute(k, v) { this.attrs[k] = v; }, classList: {set: new Set(), toggle(c, on) { on ? this.set.add(c) : this.set.delete(c); }}});\n"
+            "const kfmt = (n) => String(n); const ctxfmt = (n) => String(n); const fmt = (n) => String(n);\n"
+            "const safe = (s) => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;');\n"
+            + function_source(app, "slotContextParts") + function_source(app, "renderContextSlots")
+            + """
+const out = {};
+renderContextSlots({parallel: 2, waiting: 0, slots: [{slot: 0, state: "idle", held_tokens: 10}, {slot: 1, state: "decoding", prompt_tokens: 100, reused: 40, generated: 10}]}, {max_context: 1000});
+out.oneHidden = els["ctx-slots"].hidden;
+renderContextSlots({parallel: 3, waiting: 1, slots: [
+  {slot: 0, state: "reading", prompt_tokens: 600, prompt_read: 400, reused: 200, generated: 0, elapsed_s: 1.2, tok_s: null},
+  {slot: 1, state: "decoding", prompt_tokens: 500, reused: 300, generated: 100, elapsed_s: 3.4, tok_s: 28.5},
+  {slot: 2, state: "idle", held_tokens: 120}
+]}, {max_context: 1000});
+out.twoHidden = els["ctx-slots"].hidden;
+out.html = els["ctx-slots"].innerHTML;
+out.p0 = slotContextParts({slot: 0, state: "reading", prompt_tokens: 600, prompt_read: 400, reused: 200, generated: 0}, 1000);
+out.p1 = slotContextParts({slot: 1, state: "decoding", prompt_tokens: 500, reused: 300, generated: 100}, 1000);
+process.stdout.write(JSON.stringify(out));
+"""
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ctx_slots.js"
+            path.write_text(script, encoding="utf-8")
+            res = subprocess.run([NODE, str(path)], capture_output=True, text=True, encoding="utf-8", timeout=60, check=True)
+        got = json.loads(res.stdout)
+        self.assertTrue(got["oneHidden"])
+        self.assertFalse(got["twoHidden"])
+        self.assertIn("2 / 3 active · 1 waiting", got["html"])
+        self.assertIn("Slot 0", got["html"])
+        self.assertIn("Slot 1", got["html"])
+        self.assertIn("120 held", got["html"])
+        self.assertEqual((got["p0"]["cached"], got["p0"]["read"], got["p0"]["answer"]), (200, 200, 0))
+        self.assertEqual((got["p1"]["cached"], got["p1"]["read"], got["p1"]["answer"]), (300, 200, 100))
 
 
 if __name__ == "__main__":
