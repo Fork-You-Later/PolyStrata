@@ -143,7 +143,6 @@
               <option value="bar">Horizontal bar</option>
               <option value="grid">Box grid</option>
             </select>
-            <span class="muted small" id="dyn-sum"></span>
           </div>
         </div>
         <div class="dyn-tier-grid">
@@ -162,8 +161,8 @@
           <div class="dyn-col hl-scope" id="cache-col">
             <div class="dyn-col__title">Caches &amp; Dynamic NVMe</div>
             <div id="mem-dyn"></div>
-            <div class="ctx-cc" id="cc-card">
-              <div class="ctx-cc__head"><span class="ctx-cc__title">Conversation cache</span><span class="muted small" id="cc-sum"></span></div>
+            <div class="ctx-cc ctx-cc--flush" id="cc-card">
+              <div class="ctx-cc__head"><span class="muted small" id="cc-sum"></span></div>
               <div class="cc-bars cc-bars--compact" id="cc-bars" hidden>
                 <div><div class="bar-row"><span>Parked (RAM)</span><span class="muted" id="cc-slots-text">&ndash;</span></div>
                   <div class="st-progress"><div class="st-progress__bar" id="cc-slots-bar" style="width:0%"></div></div></div>
