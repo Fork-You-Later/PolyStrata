@@ -91,22 +91,50 @@ _conv_dir_cache_lock = threading.Lock()
 _conv_dir_cache: dict[str, tuple[float, dict]] = {}
 _proc_vram_lock = threading.Lock()
 _proc_vram_cache: dict[int, tuple[float, int | None]] = {}
+_proc_vram_refreshing: set[int] = set()
 _ram_lists_lock = threading.Lock()
 _ram_lists_cache: tuple[float, dict] | None = None
+_ram_lists_refreshing = False
 _proc_io_lock = threading.Lock()
-_proc_io_prev: dict[int, tuple[float, int, int]] = {}
+_proc_io_prev: dict[int, tuple[float, int, int, int, int]] = {}
+_session_io = {
+    "last_pid": None,
+    "banked_read_bytes": 0,
+    "banked_write_bytes": 0,
+    "banked_read_ops": 0,
+    "banked_write_ops": 0,
+    "last_read_bytes": 0,
+    "last_write_bytes": 0,
+    "last_read_ops": 0,
+    "last_write_ops": 0,
+    "peak_read_bps": 0,
+    "peak_write_bps": 0,
+    "restarts": 0,
+}
 RAM_LISTS_TTL_S = 5.0
 
 
-def system_ram_standby_bytes(*, now: float | None = None) -> dict:
-    """Return OS standby file-cache, free-zero, and modified RAM bytes (cached 5s, never raises)."""
-    global _ram_lists_cache
-    ts = time.monotonic() if now is None else now
-    with _ram_lists_lock:
-        if _ram_lists_cache is not None and (ts - _ram_lists_cache[0]) < RAM_LISTS_TTL_S:
-            return _ram_lists_cache[1]
+def reset_io_session() -> None:
+    """Clear accumulated session I/O counters (primarily for unit tests)."""
+    with _proc_io_lock:
+        _proc_io_prev.clear()
+        _session_io.update({
+            "last_pid": None,
+            "banked_read_bytes": 0,
+            "banked_write_bytes": 0,
+            "banked_read_ops": 0,
+            "banked_write_ops": 0,
+            "last_read_bytes": 0,
+            "last_write_bytes": 0,
+            "last_read_ops": 0,
+            "last_write_ops": 0,
+            "peak_read_bps": 0,
+            "peak_write_bps": 0,
+            "restarts": 0,
+        })
 
-    result: dict = {}
+
+def _fetch_system_ram_standby() -> dict:
     try:
         if sys.platform == "win32":
             cmd = [
@@ -134,7 +162,7 @@ def system_ram_standby_bytes(*, now: float | None = None) -> dict:
                     + vals.get("standby cache normal priority bytes", 0)
                     + vals.get("standby cache reserve bytes", 0)
                 )
-                result = {
+                return {
                     "standby_bytes": standby,
                     "free_zero_bytes": vals.get("free & zero page list bytes"),
                     "modified_bytes": vals.get("modified page list bytes"),
@@ -152,21 +180,49 @@ def system_ram_standby_bytes(*, now: float | None = None) -> dict:
                     + meminfo.get("Buffers", 0)
                     + meminfo.get("SReclaimable", 0)
                 )
-                result = {
+                return {
                     "standby_bytes": standby,
                     "free_zero_bytes": meminfo.get("MemFree"),
                     "modified_bytes": meminfo.get("Dirty"),
                 }
     except Exception:
-        result = {}
+        return {}
+    return {}
 
+
+def system_ram_standby_bytes(*, now: float | None = None, blocking: bool = False) -> dict:
+    """Return OS standby file-cache, free-zero, and modified RAM bytes (cached 5s, non-blocking on refresh)."""
+    global _ram_lists_cache, _ram_lists_refreshing
+    ts = time.monotonic() if now is None else now
     with _ram_lists_lock:
-        _ram_lists_cache = (ts, result)
-    return result
+        if _ram_lists_cache is not None and (ts - _ram_lists_cache[0]) < RAM_LISTS_TTL_S:
+            return _ram_lists_cache[1]
+        cached_val = _ram_lists_cache[1] if _ram_lists_cache is not None else {}
+        if not blocking and sys.platform == "win32":
+            if not _ram_lists_refreshing:
+                _ram_lists_refreshing = True
+
+                def _bg() -> None:
+                    global _ram_lists_cache, _ram_lists_refreshing
+                    res = _fetch_system_ram_standby()
+                    with _ram_lists_lock:
+                        if res or _ram_lists_cache is None:
+                            _ram_lists_cache = (time.monotonic(), res)
+                        else:
+                            _ram_lists_cache = (time.monotonic(), _ram_lists_cache[1])
+                        _ram_lists_refreshing = False
+
+                threading.Thread(target=_bg, name="strata-ram-standby", daemon=True).start()
+            return cached_val
+
+    res = _fetch_system_ram_standby()
+    with _ram_lists_lock:
+        _ram_lists_cache = (ts, res)
+    return res
 
 
 def engine_io_snapshot(proc, *, now: float | None = None) -> dict:
-    """Return engine process disk read/write totals and live byte/s rates via psutil (never raises)."""
+    """Return engine process & whole-session disk I/O totals, rates, peak, IOPS, and avg read size (never raises)."""
     pid = getattr(proc, "pid", None)
     if not isinstance(pid, int) or pid <= 0:
         return {}
@@ -176,43 +232,85 @@ def engine_io_snapshot(proc, *, now: float | None = None) -> dict:
         c = psutil.Process(pid).io_counters()
         rb = int(getattr(c, "read_bytes", 0))
         wb = int(getattr(c, "write_bytes", 0))
+        rc = int(getattr(c, "read_count", 0))
+        wc = int(getattr(c, "write_count", 0))
     except Exception:
         return {}
 
     read_bps = None
     write_bps = None
+    read_iops = None
+    write_iops = None
+    avg_read_kb = None
     with _proc_io_lock:
+        # Bank previous PID's totals whenever strata-poly restarts under a new PID.
+        last_pid = _session_io["last_pid"]
+        if last_pid is not None and last_pid != pid:
+            _session_io["banked_read_bytes"] += _session_io["last_read_bytes"]
+            _session_io["banked_write_bytes"] += _session_io["last_write_bytes"]
+            _session_io["banked_read_ops"] += _session_io["last_read_ops"]
+            _session_io["banked_write_ops"] += _session_io["last_write_ops"]
+            _session_io["restarts"] += 1
+        _session_io["last_pid"] = pid
+        _session_io["last_read_bytes"] = max(rb, _session_io["last_read_bytes"] if last_pid == pid else 0)
+        _session_io["last_write_bytes"] = max(wb, _session_io["last_write_bytes"] if last_pid == pid else 0)
+        _session_io["last_read_ops"] = max(rc, _session_io["last_read_ops"] if last_pid == pid else 0)
+        _session_io["last_write_ops"] = max(wc, _session_io["last_write_ops"] if last_pid == pid else 0)
+
         prev = _proc_io_prev.get(pid)
-        _proc_io_prev[pid] = (ts, rb, wb)
+        _proc_io_prev[pid] = (ts, rb, wb, rc, wc)
         if len(_proc_io_prev) > 8:
             _proc_io_prev.clear()
-            _proc_io_prev[pid] = (ts, rb, wb)
+            _proc_io_prev[pid] = (ts, rb, wb, rc, wc)
         if prev is not None:
             dt = ts - prev[0]
             if dt >= 0.2:
-                if rb >= prev[1]:
-                    read_bps = int((rb - prev[1]) / dt)
-                if wb >= prev[2]:
-                    write_bps = int((wb - prev[2]) / dt)
+                drb = rb - prev[1]
+                dwb = wb - prev[2]
+                drc = rc - prev[3]
+                dwc = wc - prev[4]
+                if drb >= 0:
+                    read_bps = int(drb / dt)
+                    if read_bps > _session_io["peak_read_bps"]:
+                        _session_io["peak_read_bps"] = read_bps
+                if dwb >= 0:
+                    write_bps = int(dwb / dt)
+                    if write_bps > _session_io["peak_write_bps"]:
+                        _session_io["peak_write_bps"] = write_bps
+                if drc >= 0:
+                    read_iops = round(drc / dt, 1)
+                if dwc >= 0:
+                    write_iops = round(dwc / dt, 1)
+                if drb > 0 and drc > 0:
+                    avg_read_kb = round((drb / drc) / 1024.0, 1)
+
+        sess_rb = _session_io["banked_read_bytes"] + rb
+        sess_wb = _session_io["banked_write_bytes"] + wb
+        sess_rc = _session_io["banked_read_ops"] + rc
+        sess_wc = _session_io["banked_write_ops"] + wc
+        peak_rb = _session_io["peak_read_bps"]
+        peak_wb = _session_io["peak_write_bps"]
+        restarts = _session_io["restarts"]
+
     return {
         "read_bytes_total": rb,
         "write_bytes_total": wb,
         "read_bytes_per_s": read_bps,
         "write_bytes_per_s": write_bps,
+        "peak_read_bytes_per_s": peak_rb or None,
+        "peak_write_bytes_per_s": peak_wb or None,
+        "read_iops": read_iops,
+        "write_iops": write_iops,
+        "avg_read_kb": avg_read_kb,
+        "session_read_bytes_total": sess_rb,
+        "session_write_bytes_total": sess_wb,
+        "session_read_ops_total": sess_rc,
+        "session_write_ops_total": sess_wc,
+        "engine_restarts": restarts,
     }
 
 
-def engine_process_vram_bytes(pid: int | None, *, now: float | None = None) -> int | None:
-    """Best-effort dedicated GPU VRAM bytes used by a single engine PID (cached 5s, never raises)."""
-    if not isinstance(pid, int) or pid <= 0:
-        return None
-    ts = time.monotonic() if now is None else now
-    with _proc_vram_lock:
-        cached = _proc_vram_cache.get(pid)
-        if cached is not None and (ts - cached[0]) < PROC_VRAM_TTL_S:
-            return cached[1]
-
-    val: int | None = None
+def _fetch_engine_process_vram(pid: int) -> int | None:
     try:
         if sys.platform == "win32":
             # WDDM reports N/A in nvidia-smi --query-compute-apps; use Windows GPU Process Memory counter.
@@ -225,7 +323,7 @@ def engine_process_vram_bytes(pid: int | None, *, now: float | None = None) -> i
             if out:
                 n = int(round(float(out)))
                 if n >= 0:
-                    val = n
+                    return n
         else:
             cmd = ["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"]
             out = subprocess.check_output(cmd, timeout=1.5, stderr=subprocess.DEVNULL, text=True)
@@ -238,10 +336,38 @@ def engine_process_vram_bytes(pid: int | None, *, now: float | None = None) -> i
                         total_mib += int(parts[1])
                         found = True
             if found:
-                val = total_mib * MIB
+                return total_mib * MIB
     except Exception:
-        val = None
+        return None
+    return None
 
+
+def engine_process_vram_bytes(pid: int | None, *, now: float | None = None, blocking: bool = False) -> int | None:
+    """Best-effort dedicated GPU VRAM bytes used by a single engine PID (cached 5s, non-blocking on refresh)."""
+    if not isinstance(pid, int) or pid <= 0:
+        return None
+    ts = time.monotonic() if now is None else now
+    with _proc_vram_lock:
+        cached = _proc_vram_cache.get(pid)
+        if cached is not None and (ts - cached[0]) < PROC_VRAM_TTL_S:
+            return cached[1]
+        cached_val = cached[1] if cached is not None else None
+        if not blocking and sys.platform == "win32":
+            if pid not in _proc_vram_refreshing:
+                _proc_vram_refreshing.add(pid)
+
+                def _bg() -> None:
+                    val = _fetch_engine_process_vram(pid)
+                    with _proc_vram_lock:
+                        if len(_proc_vram_cache) > 8:
+                            _proc_vram_cache.clear()
+                        _proc_vram_cache[pid] = (time.monotonic(), val)
+                        _proc_vram_refreshing.discard(pid)
+
+                threading.Thread(target=_bg, name="strata-proc-vram", daemon=True).start()
+            return cached_val
+
+    val = _fetch_engine_process_vram(pid)
     with _proc_vram_lock:
         if len(_proc_vram_cache) > 8:
             _proc_vram_cache.clear()

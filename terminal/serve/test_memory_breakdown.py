@@ -412,30 +412,47 @@ console.log(JSON.stringify({{ tiers: els["mem-tiers"].innerHTML, exp: els["mem-e
 
     def test_engine_io_snapshot_and_standby_cache(self):
         class _FakeIO:
-            def __init__(self, rb, wb):
+            def __init__(self, rb, wb, rc=0, wc=0):
                 self.read_bytes = rb
                 self.write_bytes = wb
+                self.read_count = rc
+                self.write_count = wc
 
         class _FakeProcObj:
-            pid = 99991
+            def __init__(self, pid):
+                self.pid = pid
 
         import sys
         import types
         fake_psutil = types.SimpleNamespace(
-            Process=lambda _pid: types.SimpleNamespace(io_counters=lambda: _FakeIO(self._rb, self._wb))
+            Process=lambda _pid: types.SimpleNamespace(io_counters=lambda: _FakeIO(self._rb, self._wb, self._rc, self._wc))
         )
         orig_psutil = sys.modules.get("psutil")
         sys.modules["psutil"] = fake_psutil
+        memory_breakdown.reset_io_session()
         try:
-            self._rb, self._wb = 100 * MIB, 10 * MIB
-            s1 = memory_breakdown.engine_io_snapshot(_FakeProcObj(), now=100.0)
+            self._rb, self._wb, self._rc, self._wc = 100 * MIB, 10 * MIB, 100, 10
+            s1 = memory_breakdown.engine_io_snapshot(_FakeProcObj(99991), now=100.0)
             self.assertEqual(s1["read_bytes_total"], 100 * MIB)
+            self.assertEqual(s1["session_read_bytes_total"], 100 * MIB)
             self.assertIsNone(s1["read_bytes_per_s"])
-            self._rb, self._wb = 110 * MIB, 12 * MIB
-            s2 = memory_breakdown.engine_io_snapshot(_FakeProcObj(), now=102.0)
+            self._rb, self._wb, self._rc, self._wc = 110 * MIB, 12 * MIB, 356, 12
+            s2 = memory_breakdown.engine_io_snapshot(_FakeProcObj(99991), now=102.0)
             self.assertEqual(s2["read_bytes_per_s"], 5 * MIB)
+            self.assertEqual(s2["peak_read_bytes_per_s"], 5 * MIB)
             self.assertEqual(s2["write_bytes_per_s"], 1 * MIB)
+            self.assertEqual(s2["read_iops"], 128.0)
+            self.assertEqual(s2["avg_read_kb"], 40.0)
+            # Simulate engine restart with a new PID — session total banks old PID totals.
+            self._rb, self._wb, self._rc, self._wc = 20 * MIB, 1 * MIB, 50, 2
+            s3 = memory_breakdown.engine_io_snapshot(_FakeProcObj(99992), now=105.0)
+            self.assertEqual(s3["read_bytes_total"], 20 * MIB)
+            self.assertEqual(s3["session_read_bytes_total"], 130 * MIB)
+            self.assertEqual(s3["session_write_bytes_total"], 13 * MIB)
+            self.assertEqual(s3["engine_restarts"], 1)
+            self.assertEqual(s3["peak_read_bytes_per_s"], 5 * MIB)
         finally:
+            memory_breakdown.reset_io_session()
             if orig_psutil is None:
                 sys.modules.pop("psutil", None)
             else:
@@ -472,7 +489,7 @@ console.log(JSON.stringify({{ full, dense: els["mem-matrix"].innerHTML }}));
 """
         out = subprocess.check_output([NODE, "-e", script], text=True)
         data = json.loads(out)
-        for token in ("Experts", "Dense &amp; MTP", "KV cache (nvfp4)", "PLE / Engram", "Vision (mmproj)", "Conv cache", "OS Standby", "Engine disk read"):
+        for token in ("Experts", "Dense &amp; MTP", "KV cache (nvfp4)", "PLE / Engram", "Vision (mmproj)", "Conv cache", "OS Standby", "Disk read"):
             self.assertIn(token, data["full"])
         self.assertIn("90.0% row hit", data["full"])
         self.assertIn("120 calls, 4 miss", data["full"])

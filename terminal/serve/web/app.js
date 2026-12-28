@@ -1498,11 +1498,22 @@ function renderPlacementMatrix(mb, engineInfo) {
   const meta = [];
   if (io && io.read_bytes_total != null) {
     const rRate = io.read_bytes_per_s != null ? `${fmtB(io.read_bytes_per_s)}/s` : "–";
-    meta.push(`<span><strong>Engine disk read:</strong> ${safe(rRate)} (${safe(fmtB(io.read_bytes_total))} total)</span>`);
+    const extras = [fmtB(io.read_bytes_total) + " PID"];
+    if (io.session_read_bytes_total != null && io.session_read_bytes_total > io.read_bytes_total) {
+      extras.push(`${fmtB(io.session_read_bytes_total)} session${io.engine_restarts ? ` (${fmt(io.engine_restarts)} restart${io.engine_restarts === 1 ? "" : "s"})` : ""}`);
+    }
+    if (io.peak_read_bytes_per_s > 0) extras.push(`peak ${fmtB(io.peak_read_bytes_per_s)}/s`);
+    if (io.read_iops > 0) extras.push(`${fmt(io.read_iops, io.read_iops < 10 ? 1 : 0)} IOPS`);
+    if (io.avg_read_kb > 0) extras.push(`avg ${fmt(io.avg_read_kb, io.avg_read_kb < 10 ? 1 : 0)} KB`);
+    meta.push(`<span data-tip="Engine NVMe read throughput and whole-session totals (survives engine restarts while server stays up)."><strong>Disk read:</strong> ${safe(rRate)} (${safe(extras.join(" · "))})</span>`);
   }
   if (io && io.write_bytes_total != null && io.write_bytes_total > 0) {
     const wRate = io.write_bytes_per_s != null ? `${fmtB(io.write_bytes_per_s)}/s` : "–";
-    meta.push(`<span><strong>Write:</strong> ${safe(wRate)} (${safe(fmtB(io.write_bytes_total))} total)</span>`);
+    const wExtras = [fmtB(io.write_bytes_total) + " PID"];
+    if (io.session_write_bytes_total != null && io.session_write_bytes_total > io.write_bytes_total) {
+      wExtras.push(`${fmtB(io.session_write_bytes_total)} session`);
+    }
+    meta.push(`<span><strong>Write:</strong> ${safe(wRate)} (${safe(wExtras.join(" · "))})</span>`);
   }
   if (r.standby_bytes != null && r.standby_bytes > 0) {
     meta.push(`<span><strong>OS Standby:</strong> ${safe(fmtB(r.standby_bytes))} warm file cache</span>`);
