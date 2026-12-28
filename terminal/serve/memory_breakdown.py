@@ -358,6 +358,7 @@ def engine_process_vram_bytes(pid: int | None, *, now: float | None = None, bloc
 
 _EXPERTS_RE = re.compile(r"(\d+)\s+of\s+(\d+)\s+routed experts in VRAM(?:.*?,\s*(\d+)\s+CPU threads)?")
 _CONV_DISK_RE = re.compile(r"conversation disk cache:\s*ready\s*\(([^,]+),\s*quota=(\d+)\s*MiB.*?indexed=(\d+)\)")
+_VRAM_RESIZE_RE = re.compile(r"VRAM\s+(\d+)\s+MiB kept free:\s*the expert cache\s+(\d+)\s*->\s*(\d+)\s+of\s+(\d+)\s+experts")
 _SECRET_ENV_RE = re.compile(r"(KEY|TOKEN|SECRET|PASS|AUTH)", re.IGNORECASE)
 
 
@@ -716,6 +717,27 @@ def parse_engine_log_facts(log_path: str | Path | None, *, now: float | None = N
                 facts["conv_cache_dir"] = m.group(1).strip()
                 facts["conv_cache_quota_mib"] = int(m.group(2))
                 facts["conv_cache_indexed"] = int(m.group(3))
+            resizes = 0
+            shrinks = 0
+            evicted = 0
+            refilled = 0
+            last_resize = None
+            for m in _VRAM_RESIZE_RE.finditer(text):
+                before_e = int(m.group(2))
+                after_e = int(m.group(3))
+                resizes += 1
+                if after_e < before_e:
+                    shrinks += 1
+                    evicted += (before_e - after_e)
+                elif after_e > before_e:
+                    refilled += (after_e - before_e)
+                last_resize = {"reserve_mib": int(m.group(1)), "before": before_e, "after": after_e, "total": int(m.group(4))}
+            if resizes:
+                facts["vram_resizes"] = resizes
+                facts["vram_shrinks"] = shrinks
+                facts["vram_experts_evicted"] = evicted
+                facts["vram_experts_refilled"] = refilled
+                facts["vram_last_resize"] = last_resize
             # If long logs pushed startup lines out of the tail window, fall back to the head 32 KiB.
             if size > max_bytes and ("experts_total" not in facts or "conv_cache_quota_mib" not in facts):
                 f.seek(0)
@@ -1010,6 +1032,13 @@ def build_breakdown(*, engine_info: dict | None, hardware: dict | None,
         },
         "io": eng_io or None,
         "vision_io": vis_io or None,
+        "vram_cache_events": {
+            "resizes": log_facts.get("vram_resizes", 0),
+            "shrinks": log_facts.get("vram_shrinks", 0),
+            "experts_evicted": log_facts.get("vram_experts_evicted", 0),
+            "experts_refilled": log_facts.get("vram_experts_refilled", 0),
+            "last_resize": log_facts.get("vram_last_resize"),
+        },
         "experts": {
             "vram": experts_vram,
             "total": experts_total,

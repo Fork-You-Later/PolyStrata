@@ -188,7 +188,9 @@ console.log(JSON.stringify({{ t0, t1, hidden: els["mem-card"].hidden, sum: els["
             log = Path(tmp) / "engine.log"
             log.write_text(
                 "strata-poly: loaded in 10.3 s; 6680 of 10496 routed experts in VRAM (7.3 GiB), 6 CPU threads\n"
-                "strata-poly: conversation disk cache: ready (C:\\cache, quota=4096 MiB, floor=3072 MiB, indexed=3)\n",
+                "strata-poly: conversation disk cache: ready (C:\\cache, quota=4096 MiB, floor=3072 MiB, indexed=3)\n"
+                "strata-poly: VRAM 1280 MiB kept free: the expert cache 6680 -> 5920 of 10496 experts (6.4 of 7.3 GiB), 1300 MiB free now, in 12 ms\n"
+                "strata-poly: VRAM 768 MiB kept free: the expert cache 5920 -> 6680 of 10496 experts (7.3 of 7.3 GiB), 800 MiB free now, in 10 ms\n",
                 encoding="utf-8",
             )
             facts = memory_breakdown.parse_engine_log_facts(log, now=100.0)
@@ -197,6 +199,10 @@ console.log(JSON.stringify({{ t0, t1, hidden: els["mem-card"].hidden, sum: els["
             self.assertEqual(facts["cpu_threads"], 6)
             self.assertEqual(facts["conv_cache_quota_mib"], 4096)
             self.assertEqual(facts["conv_cache_indexed"], 3)
+            self.assertEqual(facts["vram_resizes"], 2)
+            self.assertEqual(facts["vram_shrinks"], 1)
+            self.assertEqual(facts["vram_experts_evicted"], 760)
+            self.assertEqual(facts["vram_experts_refilled"], 760)
 
     @unittest.skipIf(NODE is None, "node not installed")
     def test_ui_helpers_stacked_bars(self):

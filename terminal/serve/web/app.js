@@ -1034,7 +1034,7 @@ function renderGaugeTier(bigText, subText, total, parts, note, thresholds) {
     visual = `<div class="mem-bar-head"><strong>${safe(bigText)}</strong><span>${safe(subText)}</span></div>` +
       `<div class="mem-stack-wrap"><div class="mem-stack">${segs}</div>${ticks}</div>`;
   } else if (mode === "grid") {
-    const N = 256;
+    const N = 250;
     const raw = valid.map((p) => (p.val / total) * N);
     const counts = raw.map((x) => Math.floor(x));
     let rem = N - counts.reduce((a, b) => a + b, 0);
@@ -1580,9 +1580,10 @@ function renderMemoryBreakdown(mb, engineInfo) {
   }
   if (tiersEl) tiersEl.innerHTML = legacyCols.join("");
 
-  // 4. Merged Conversation Cache (RAM + NVMe) ring gauge + compact I/O & Host KV details
+  // 4. Merged Conversation Cache (RAM + NVMe) horizontal stacked bar inside Context fill
   const ccGaugeEl = $("cc-combined-gauge");
-  const dynCard = $("dyn-card"), dynEl = $("mem-dyn");
+  const dynCard = $("dyn-card");
+  if (dynCard && (v.gpu_total_bytes > 0 || r.system_total_bytes > 0)) dynCard.hidden = false;
   if (ccGaugeEl) {
     const ccData = (typeof lastMetrics !== "undefined" && lastMetrics && lastMetrics.conversation_cache) || {};
     const ramBudget = Math.max(0, r.conversation_cache_budget_bytes || (ccData.budget_mib ? ccData.budget_mib * 1048576 : 0));
@@ -1595,28 +1596,26 @@ function renderMemoryBreakdown(mb, engineInfo) {
       const slotsTxt = ccData.slots ? ` · ${fmt(ccData.parked || 0)}/${fmt(ccData.slots)} slots` : "";
       const filesTxt = d.conv_cache_files ? ` · ${fmt(d.conv_cache_files)} file${d.conv_cache_files === 1 ? "" : "s"}` : "";
       const ccParts = [
-        {label: `RAM cache${slotsTxt}`, val: ramUsed, text: `${fmtB(ramUsed)} / ${fmtB(ramBudget)}`, cls: "conv", tip: "Live parked conversations held in host RAM (--conversation-cache-mib / --conversation-cache-slots, default 4 slots)."},
-        {label: `NVMe cache${filesTxt}`, val: convUsed, text: `${fmtB(convUsed)} / ${fmtB(diskQuota)}`, cls: "ple", tip: "Persisted POLYCNV1 conversation files on SSD (--conversation-cache-disk-mib; byte-quota bounded, no fixed slot cap)."},
-        {label: "Free budget", val: freeCC, text: fmtB(freeCC), cls: "free", tip: "Remaining combined RAM + NVMe conversation cache budget.", sep: true},
+        {label: `RAM${slotsTxt}`, val: ramUsed, text: `${fmtB(ramUsed)} / ${fmtB(ramBudget)}`, cls: "conv", tip: "Live parked conversations held in host RAM (--conversation-cache-mib / --conversation-cache-slots, default 4 slots)."},
+        {label: `NVMe${filesTxt}`, val: convUsed, text: `${fmtB(convUsed)} / ${fmtB(diskQuota)}`, cls: "ple", tip: "Persisted POLYCNV1 conversation files on SSD (--conversation-cache-disk-mib; byte-quota bounded, no fixed slot cap)."},
+        {label: "Free", val: freeCC, text: fmtB(freeCC), cls: "free", tip: "Remaining combined RAM + NVMe conversation cache budget.", sep: true},
       ];
-      ccGaugeEl.innerHTML = renderGaugeTier(`${pct}%`, `${fmtB(totalUsed)} / ${fmtB(totalBudget)}`, totalBudget, ccParts, "", []);
+      const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
+      const segs = ccParts.filter((p) => p.val > 0).map((p) => {
+        const sp = Math.min(100, (100 * p.val) / totalBudget);
+        return `<span class="mem-seg mem-seg--${safe(p.cls)}" data-hl="${safe(p.cls)}" style="width:${sp.toFixed(2)}%" data-tip="${safe(p.label)}: ${safe(p.text)}"></span>`;
+      }).join("");
+      const rows = ccParts.map((p) => {
+        const rp = (100 * p.val) / totalBudget;
+        return `<li${p.sep ? ` class="tier-list__sep"` : ""} data-hl="${safe(p.cls)}" data-tip="${safe(p.tip)}"><span class="mem-dot mem-dot--${safe(p.cls)}"></span>` +
+          `<span class="tier-list__name">${safe(p.label)}</span><span class="tier-list__val">${safe(p.text)}</span>` +
+          `<span class="tier-list__pct">${rp < 1 && rp > 0 ? "<1" : fmt(rp, 0)}%</span></li>`;
+      }).join("");
+      ccGaugeEl.innerHTML = `<div class="mem-bar-head"><strong>${pct}%</strong><span>${safe(fmtB(totalUsed))} / ${safe(fmtB(totalBudget))}</span></div>` +
+        `<div class="mem-stack-wrap"><div class="mem-stack">${segs}</div></div><ul class="tier-list">${rows}</ul>`;
     } else {
       ccGaugeEl.innerHTML = `<p class="muted small">Conversation cache budget not configured.</p>`;
     }
-  }
-  if (dynEl) {
-    const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
-    const dynItems = [];
-    if (r.ram_host_kv_bytes > 0) {
-      const kvRef = Math.max(r.ram_host_kv_bytes, (v.kv_mapped_bytes || 0) + r.ram_host_kv_bytes);
-      dynItems.push({hl: "kv", cls: "kv", label: "Host KV cache (RAM)", val: fmtB(r.ram_host_kv_bytes), pct: Math.min(100, (100 * r.ram_host_kv_bytes) / kvRef), tone: ""});
-    }
-    if (dynCard) dynCard.hidden = false;
-    dynEl.innerHTML = dynItems.length ? `<div class="dyn-grid">` + dynItems.map((it) =>
-      `<div class="dyn-item" data-hl="${safe(it.hl)}"><div class="dyn-item__head"><span class="dyn-item__label"><span class="mem-dot mem-dot--${safe(it.cls)}"></span>${safe(it.label)}</span>` +
-      `<span class="dyn-item__val">${safe(it.val)}</span></div>` +
-      `<div class="st-progress"${it.tone ? ` data-tone="${it.tone}"` : ""}><div class="st-progress__bar" style="width:${it.pct.toFixed(1)}%"></div></div></div>`
-    ).join("") + `</div>` : "";
   }
 
   const expEl = $("mem-experts");
@@ -1644,7 +1643,7 @@ function renderMemoryBreakdown(mb, engineInfo) {
 function renderPlacementMatrix(mb, engineInfo) {
   const el = $("mem-matrix");
   if (!el) return;
-  const io = mb.io || {}, vio = mb.vision_io || {};
+  const io = mb.io || {}, vio = mb.vision_io || {}, r = mb.ram || {}, ve = mb.vram_cache_events || {};
   const eng = engineInfo && typeof engineInfo === "object" ? engineInfo : {};
   const cc = (typeof lastMetrics !== "undefined" && lastMetrics && lastMetrics.conversation_cache) || {};
   const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
@@ -1652,18 +1651,22 @@ function renderPlacementMatrix(mb, engineInfo) {
 
   const stats = [];
   if (io.startup_read_bytes != null) {
-    stats.push(["Startup load read", fmtB(io.startup_read_bytes), "Bytes read by strata-poly.exe during initial model/PLE/vocab loading."]);
+    const sw = io.startup_write_bytes > 0 ? ` · ${fmtB(io.startup_write_bytes)} written` : "";
+    stats.push(["Startup load read", `${fmtB(io.startup_read_bytes)}${sw}`, "Bytes read/written by strata-poly.exe during initial model/PLE/vocab loading."]);
   }
   if (io.runtime_read_bytes != null) {
-    const rate = io.read_bytes_per_s != null ? ` (${fmtB(io.read_bytes_per_s)}/s)` : "";
+    const rate = io.read_bytes_per_s != null ? ` · ${fmtB(io.read_bytes_per_s)}/s` : "";
     const peak = io.peak_read_bytes_per_s > 0 ? ` · peak ${fmtB(io.peak_read_bytes_per_s)}/s` : "";
     const iops = io.read_iops > 0 ? ` · ${fmt(io.read_iops, io.read_iops < 10 ? 1 : 0)} IOPS` : "";
-    stats.push(["Runtime reads (post-load)", `${fmtB(io.runtime_read_bytes)}${rate}${peak}${iops}`, "Engine file reads after startup (conv-cache restores, cold PLE/expert reads)."]);
+    const avg = io.avg_read_kb > 0 ? ` · avg ${fmt(io.avg_read_kb, io.avg_read_kb < 10 ? 1 : 0)} KB` : "";
+    stats.push(["Runtime reads (post-load)", `${fmtB(io.runtime_read_bytes)}${rate}${peak}${iops}${avg}`, "Engine file reads after startup (conv-cache restores, cold PLE/expert reads)."]);
   }
   if (io.runtime_write_bytes != null || io.write_bytes_total > 0) {
     const wTot = io.runtime_write_bytes != null ? io.runtime_write_bytes : io.write_bytes_total;
-    const rate = io.write_bytes_per_s != null ? ` (${fmtB(io.write_bytes_per_s)}/s)` : "";
-    stats.push(["Runtime writes", `${fmtB(wTot)}${rate}`, "Bytes written by strata-poly.exe after startup (logs, conv-cache saves, expert profile)."]);
+    const rate = io.write_bytes_per_s != null ? ` · ${fmtB(io.write_bytes_per_s)}/s` : "";
+    const peak = io.peak_write_bytes_per_s > 0 ? ` · peak ${fmtB(io.peak_write_bytes_per_s)}/s` : "";
+    const iops = io.write_iops > 0 ? ` · ${fmt(io.write_iops, io.write_iops < 10 ? 1 : 0)} IOPS` : "";
+    stats.push(["Runtime writes", `${fmtB(wTot)}${rate}${peak}${iops}`, "Bytes written by strata-poly.exe after startup (logs, conv-cache saves, expert profile)."]);
   }
   if (vio.read_bytes_total > 0) {
     stats.push(["Vision (mmproj) read", fmtB(vio.read_bytes_total), "Bytes read by the separate strata-vision process."]);
@@ -1671,14 +1674,24 @@ function renderPlacementMatrix(mb, engineInfo) {
   const pt = eng.ple_table;
   if (pt && pt.rows_asked > 0) {
     const hitPct = ((100 * (pt.row_cache_hits || 0)) / pt.rows_asked).toFixed(1);
-    stats.push(["PLE direct reads", `${fmtB(pt.ssd_read_bytes || 0)} · ${fmt(pt.ssd_reads || 0)} ops · ${hitPct}% hit`, "Live --ple-direct NVMe reads and row-cache hit rate."]);
+    const wms = pt.collect_wait_ms ? ` · ${fmt(pt.collect_wait_ms, 1)} ms wait` : "";
+    stats.push(["PLE direct reads", `${fmtB(pt.ssd_read_bytes || 0)} · ${fmt(pt.ssd_reads || 0)} ops · ${hitPct}% hit${wms}`, "Live --ple-direct NVMe reads and row-cache hit rate."]);
+  }
+  if (ve.resizes > 0) {
+    const last = ve.last_resize ? ` · last ${fmt(ve.last_resize.before)}→${fmt(ve.last_resize.after)}` : "";
+    stats.push(["VRAM cache resizes", `${fmt(ve.resizes)} resize · ${fmt(ve.experts_evicted || 0)} evicted${last}`, "Engine expert-cache resizes logged by strata-poly (e.g., elastic vision or --vram-reserve-mib)."]);
   }
   if (cc.enabled && cc.evictions != null) {
-    stats.push(["Conv cache RAM evictions", fmt(cc.evictions), "Parked RAM conversations evicted due to slot cap, RAM budget, or --conversation-cache-min-free-mib."]);
+    const pr = cc.parks != null ? ` (${fmt(cc.parks)} park / ${fmt(cc.restores || 0)} restore)` : "";
+    stats.push(["Conv cache RAM evictions", `${fmt(cc.evictions)}${pr}`, "Parked RAM conversations evicted due to slot cap, RAM budget, or --conversation-cache-min-free-mib."]);
   }
   const hk = eng.host_kv_block_cache;
   if (hk && hk.calls > 0) {
     stats.push(["Host KV misses / bypass", `${fmt(hk.missed || 0)} miss · ${fmt(hk.bypassed || 0)} bypass (${fmt(hk.calls)} calls)`, "CPU-side chunked KV block cache lookup misses and bypassed tokens."]);
+  }
+  if (r.standby_bytes > 0) {
+    const mod = r.modified_bytes > 0 ? ` · ${fmtB(r.modified_bytes)} modified` : "";
+    stats.push(["OS Standby / Modified", `${fmtB(r.standby_bytes)}${mod}`, "Reclaimable warm file cache vs. dirty modified pages in Windows RAM."]);
   }
 
   if (!stats.length) {

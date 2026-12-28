@@ -123,6 +123,16 @@
           </ul>
           <p class="small muted ctx-note" id="ctx-note" hidden>Waiting in the queue</p>
           <div class="ctx-cc__meta muted small" id="cc-kv-meta"></div>
+          <div class="ctx-cc" id="cc-card">
+            <div class="ctx-cc__head"><span class="ctx-cc__title">Conversation cache</span><span class="muted small" id="cc-sum"></span></div>
+            <div id="cc-combined-gauge"></div>
+            <div class="cc-bars cc-bars--compact" id="cc-bars" hidden>
+              <span id="cc-slots-text" hidden></span><span id="cc-slots-bar" hidden></span>
+              <span id="cc-mem-text" hidden></span><span id="cc-mem-bar" hidden></span>
+            </div>
+            <dl class="facts facts--compact" id="cc-facts"></dl>
+            <p class="muted small cc-note" id="cc-note"></p>
+          </div>
         </div>
 
         <div class="st-card disk-card hl-scope" id="disk-card" hidden>
@@ -158,31 +168,16 @@
               <div class="st-progress" id="swap-progress" hidden><div class="st-progress__bar" id="swap-bar" style="width:0%"></div></div>
             </div>
           </div>
-          <div class="dyn-col hl-scope" id="cache-col">
-            <div class="dyn-col__title">Conversation Cache (RAM + NVMe)</div>
-            <div id="cc-combined-gauge"></div>
-            <div class="ctx-cc ctx-cc--flush" id="cc-card">
-              <div class="ctx-cc__head"><span class="muted small" id="cc-sum"></span></div>
-              <div class="cc-bars cc-bars--compact" id="cc-bars" hidden>
-                <span id="cc-slots-text" hidden></span><span id="cc-slots-bar" hidden></span>
-                <span id="cc-mem-text" hidden></span><span id="cc-mem-bar" hidden></span>
-              </div>
-              <dl class="facts facts--compact" id="cc-facts"></dl>
-              <p class="muted small cc-note" id="cc-note"></p>
-            </div>
-            <div id="mem-dyn"></div>
-          </div>
         </div>
       </div>
 
       <div class="st-card mem-card" id="mem-card" hidden>
         <div class="req-head">
           <div class="req-head-left">
-            <span class="card-title">Residency, I/O &amp; Evictions</span>
+            <span class="card-title">I/O &amp; Evictions</span>
           </div>
           <span class="muted small" id="mem-sum"></span>
         </div>
-        <div class="expert-strip" id="mem-experts" hidden></div>
         <div class="mem-matrix" id="mem-matrix" hidden></div>
       </div>
 
