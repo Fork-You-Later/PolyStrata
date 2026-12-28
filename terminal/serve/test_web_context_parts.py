@@ -99,23 +99,36 @@ process.stdout.write(JSON.stringify({cached: seg('cached'), read: seg('read'), a
     def test_multi_agent_slots_render_when_two_or_more_active(self):
         app = (WEB / "app.js").read_text(encoding="utf-8")
         script = (
-            "const els = {}; const $ = (id) => (els[id] ||= {id, textContent: '', innerHTML: '', hidden: true, dataset: {}, style: {}, attrs: {},\n"
+            "const els = {}; const $ = (id) => (els[id] ||= {id, textContent: '', innerHTML: '', hidden: true, clientWidth: 0, dataset: {}, style: {}, attrs: {},\n"
             "  setAttribute(k, v) { this.attrs[k] = v; }, classList: {set: new Set(), toggle(c, on) { on ? this.set.add(c) : this.set.delete(c); }}});\n"
             "const kfmt = (n) => String(n); const ctxfmt = (n) => String(n); const fmt = (n) => String(n);\n"
-            + function_source(app, "slotContextParts") + function_source(app, "renderContextSlots")
+            + function_source(app, "getCtxViewMode")
+            + function_source(app, "slotContextParts")
+            + function_source(app, "renderContextSlots")
             + """
 const out = {};
+$("ctx-slots").clientWidth = 420;
 renderContextSlots({parallel: 2, waiting: 0, slots: [{slot: 0, state: "idle", held_tokens: 10}, {slot: 1, state: "decoding", prompt_tokens: 100, reused: 40, generated: 10}]}, {max_context: 1000});
 out.oneHidden = els["ctx-slots"].hidden;
-renderContextSlots({parallel: 3, waiting: 1, slots: [
+out.oneMulti = els["ctx-card"].classList.set.has("is-multi");
+const fourSlots = [
   {slot: 0, state: "reading", prompt_tokens: 600, prompt_read: 400, reused: 200, generated: 0, elapsed_s: 1.2, tok_s: null},
   {slot: 1, state: "decoding", prompt_tokens: 500, reused: 300, generated: 100, elapsed_s: 3.4, tok_s: 28.5},
-  {slot: 2, state: "idle", held_tokens: 120}
-]}, {max_context: 1000});
+  {slot: 2, state: "decoding", prompt_tokens: 300, reused: 100, generated: 50, elapsed_s: 2.0, tok_s: 24.0},
+  {slot: 3, state: "idle", held_tokens: 120},
+  {slot: 4, state: "idle", held_tokens: 999}
+];
+renderContextSlots({parallel: 4, waiting: 1, slots: fourSlots}, {max_context: 1000});
 out.twoHidden = els["ctx-slots"].hidden;
-out.html = els["ctx-slots"].innerHTML;
-out.p0 = slotContextParts({slot: 0, state: "reading", prompt_tokens: 600, prompt_read: 400, reused: 200, generated: 0}, 1000);
-out.p1 = slotContextParts({slot: 1, state: "decoding", prompt_tokens: 500, reused: 300, generated: 100}, 1000);
+out.twoMulti = els["ctx-card"].classList.set.has("is-multi");
+out.arcHtml = els["ctx-slots"].innerHTML;
+out.readLit = els["ctx-row-read"].classList.set.has("is-now");
+out.ansLit = els["ctx-row-answer"].classList.set.has("is-now");
+els["ctx-slots"].clientWidth = 280;
+renderContextSlots({parallel: 4, waiting: 1, slots: fourSlots}, {max_context: 1000});
+out.narrowHtml = els["ctx-slots"].innerHTML;
+out.p0 = slotContextParts(fourSlots[0], 1000);
+out.p1 = slotContextParts(fourSlots[1], 1000);
 process.stdout.write(JSON.stringify(out));
 """
         )
@@ -125,11 +138,19 @@ process.stdout.write(JSON.stringify(out));
             res = subprocess.run([NODE, str(path)], capture_output=True, text=True, encoding="utf-8", timeout=60, check=True)
         got = json.loads(res.stdout)
         self.assertTrue(got["oneHidden"])
+        self.assertFalse(got["oneMulti"])
         self.assertFalse(got["twoHidden"])
-        self.assertIn("2 / 3 active · 1 waiting", got["html"])
-        self.assertIn("Slot 0", got["html"])
-        self.assertIn("Slot 1", got["html"])
-        self.assertIn("120 held", got["html"])
+        self.assertTrue(got["twoMulti"])
+        self.assertTrue(got["readLit"])
+        self.assertTrue(got["ansLit"])
+        self.assertIn("ctx-slots-grid", got["arcHtml"])
+        self.assertIn("3 / 4 active · 1 waiting", got["arcHtml"])
+        self.assertIn("Slot 0", got["arcHtml"])
+        self.assertIn("Slot 1", got["arcHtml"])
+        self.assertIn("120 held", got["arcHtml"])
+        self.assertNotIn("Slot 4", got["arcHtml"])
+        self.assertIn("bars (narrow)", got["narrowHtml"])
+        self.assertIn("ctx-slot__bar", got["narrowHtml"])
         self.assertEqual((got["p0"]["cached"], got["p0"]["read"], got["p0"]["answer"]), (200, 200, 0))
         self.assertEqual((got["p1"]["cached"], got["p1"]["read"], got["p1"]["answer"]), (300, 200, 100))
 

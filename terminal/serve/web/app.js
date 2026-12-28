@@ -237,8 +237,9 @@ $("metrics").innerHTML = METRICS.map((m) => `
       <div><span class="st-metric__value" id="mv-speed">-</span><span class="st-metric__sub" id="ms-speed">Decode</span><span class="st-metric__sub speed-range" id="sr-speed"></span></div>
       <div class="speed-prefill"><span class="st-metric__value" id="mv-prefill">-</span><span class="st-metric__sub" id="ms-prefill">Prefill</span><span class="st-metric__sub speed-range" id="sr-prefill"></span></div>
     </div>` : m.key === "model" ? `<span class="st-metric__value model-card__name" id="mv-model">–</span>
-    <span class="st-metric__sub" id="ms-model"></span>` : `<span class="st-metric__value" id="mv-${m.key}">–</span>
-    <span class="st-metric__sub" id="ms-${m.key}"></span>${m.key === "temp" || m.key === "power" ? `<span class="st-metric__sub speed-range" id="sr-${m.key}"></span>` : ""}`}
+    <span class="st-metric__sub" id="ms-model"></span>` : m.key === "power" ? `<span class="st-metric__value" id="mv-power">–</span>
+    <span class="st-metric__sub power-sub" id="mp-power"><span id="ms-power"></span><span class="speed-range" id="sr-power"></span></span>` : `<span class="st-metric__value" id="mv-${m.key}">–</span>
+    <span class="st-metric__sub" id="ms-${m.key}"></span>${m.key === "temp" ? `<span class="st-metric__sub speed-range" id="sr-${m.key}"></span>` : ""}`}
     ${m.key === "model" ? `<div class="model-card__facts" id="model-facts"></div>` : `<svg class="st-metric__spark" id="sp-${m.key}" viewBox="0 0 100 32" preserveAspectRatio="none"${m.tone ? ` data-tone="${m.tone}"` : ""}>
       <path class="area" fill="currentColor" opacity=".12"/><path class="line" fill="none" stroke="currentColor"
       stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
@@ -316,6 +317,11 @@ function fitHeader() {
   if (header.scrollWidth > header.clientWidth) header.classList.add("st-header--clip");
 }
 window.addEventListener("resize", fitHeader);
+window.addEventListener("resize", () => {
+  if (typeof lastMetrics !== "undefined" && lastMetrics && typeof renderContextSlots === "function") {
+    renderContextSlots(lastMetrics.live || {}, lastMetrics.engine || {});
+  }
+});
 
 // ------------------------------------------------------------------ Load / Unload (POST /load, /unload: the header button)
 // Metrics stay "unloaded" until the engine is READY, so an image job on this page has to paint Loading itself.
@@ -670,47 +676,105 @@ function slotContextParts(s, ctx) {
   return {ctx, cached, read, answer, used, free: Math.max(0, ctx - used), scale, pct, isActive,
           tone: ctx > 0 && used > ctx ? "danger" : pct != null && pct >= 85 ? "warn" : ""};
 }
+function getCtxViewMode() {
+  try {
+    const v = localStorage.getItem("strata.ctxView");
+    return v === "bar" ? "bar" : "arc";
+  } catch { return "arc"; }
+}
 function renderContextSlots(live, eng) {
   const wrap = $("ctx-slots");
+  const card = $("ctx-card");
+  const singleGauge = $("ctx-gauge");
+  const singleBar = $("ctx-single-bar");
+  const sel = $("ctx-view-mode");
+  if (sel && !sel.dataset.bound) {
+    sel.dataset.bound = "1";
+    sel.value = getCtxViewMode();
+    sel.onchange = () => {
+      try { localStorage.setItem("strata.ctxView", sel.value === "bar" ? "bar" : "arc"); } catch {}
+      if (typeof lastMetrics !== "undefined" && lastMetrics) {
+        const l = lastMetrics.live || {}, e = lastMetrics.engine || {};
+        const reqs = lastMetrics.requests || [];
+        const last = reqs.length ? reqs[0] : null;
+        const on = !modelOp && l.queued > 0 ? "queued" : l.state;
+        renderContext(l, e, last, on);
+      }
+    };
+  }
+  const mode = (sel && sel.value) || getCtxViewMode();
   if (!wrap) return;
   const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
-  const slots = Array.isArray(live && live.slots) ? live.slots : [];
+  const slots = Array.isArray(live && live.slots) ? live.slots.slice(0, 4) : [];
   const active = slots.filter((s) => s && s.state && s.state !== "idle");
-  if (active.length < 2) {
+  const isMulti = active.length >= 2;
+  if (card && card.classList) card.classList.toggle("is-multi", isMulti);
+  if (!isMulti) {
     wrap.hidden = true;
     wrap.innerHTML = "";
+    if (singleGauge) singleGauge.hidden = mode === "bar";
+    if (singleBar) singleBar.hidden = mode !== "bar";
     return;
   }
+  if (singleGauge) singleGauge.hidden = true;
+  if (singleBar) singleBar.hidden = true;
   const ctx = (eng && eng.max_context) || 0;
   const waiting = (live && live.waiting) || 0;
-  const headText = `${active.length} / ${slots.length} active${waiting > 0 ? ` · ${waiting} waiting` : ""}`;
+  const shown = slots.slice(0, 4);
+  const availW = wrap.clientWidth || (card && card.clientWidth ? card.clientWidth - 40 : 0);
+  const autoBar = availW > 0 && shown.length * 92 > availW;
+  const useBar = mode === "bar" || autoBar;
+  const headText = `${active.length} / ${shown.length} active${waiting > 0 ? ` · ${waiting} waiting` : ""}${autoBar && mode === "arc" ? " · bars (narrow)" : ""}`;
   const stateLabel = (st) => st === "reading" ? "Reading" : st === "paused" ? "Paused" : (st === "decoding" || st === "generating") ? "Generating" : "Idle";
-  const rows = slots.map((s) => {
+  const segW = (v, p) => ctx > 0 && v > 0 ? `${(v * p.scale / ctx * 100).toFixed(2)}%` : "0%";
+  const ARC = 235.6;
+  const items = shown.map((s) => {
     const p = slotContextParts(s, ctx);
-    const label = s.replica != null ? `R${s.replica} · Slot ${s.slot}` : `Slot ${s.slot}`;
+    const label = s.replica != null ? `R${s.replica}·S${s.slot}` : `Slot ${s.slot}`;
     const st = s.state || "idle";
     const pctStr = p.pct == null ? "–" : `${p.pct}%`;
-    const valStr = p.isActive
-      ? (ctx ? `${kfmt(p.used)} / ${ctxfmt(ctx)} (${pctStr})` : kfmt(p.used))
-      : (p.cached ? `${kfmt(p.cached)} held` : "empty");
-    const segW = (v) => ctx > 0 && v > 0 ? `${(v * p.scale / ctx * 100).toFixed(2)}%` : "0%";
     const speed = s.tok_s != null ? ` · ${fmt(s.tok_s)} tok/s` : "";
     const elapsed = s.elapsed_s != null ? ` · ${s.elapsed_s.toFixed(1)}s` : "";
     const tip = p.isActive
       ? `${label} (${stateLabel(st)}): cached ${kfmt(p.cached)}, reading ${kfmt(p.read)}, answer ${kfmt(p.answer)}, free ${kfmt(p.free)}${speed}${elapsed}`
       : `${label} (Idle): ${p.cached ? `${kfmt(p.cached)} held prefix tokens` : "no held prefix"}`;
     const toneAttr = p.tone ? ` data-tone="${p.tone}"` : "";
+    if (!useBar) {
+      let at = 0;
+      const segs = ["cached", "read", "answer"].map((k) => {
+        const len = ctx ? ARC * p[k] * p.scale / ctx : 0;
+        const off = -at;
+        at += len;
+        return `<circle class="st-gauge__fill ctx-seg ctx-seg--${k}" data-hl="${k}" cx="60" cy="60" r="50" fill="none" stroke-width="11" stroke-dasharray="${len.toFixed(1)} 314.2" stroke-dashoffset="${off.toFixed(1)}" transform="rotate(135 60 60)" style="opacity:${len >= 1 ? 1 : 0}"/>`;
+      }).join("");
+      return `<div class="ctx-mini-slot" data-tip="${safe(tip)}">` +
+        `<div class="ctx-mini-gauge"><svg class="st-gauge" viewBox="0 0 120 120" aria-hidden="true">` +
+        `<circle class="st-gauge__track" cx="60" cy="60" r="50" fill="none" stroke-width="11" stroke-linecap="round" stroke-dasharray="235.6 314.2" transform="rotate(135 60 60)"/>` +
+        `${segs}</svg>` +
+        `<div class="ctx-mini-gauge__label"><span class="ctx-mini-gauge__pct"${toneAttr}>${p.isActive ? safe(pctStr) : "–"}</span><span class="ctx-mini-gauge__sub">${safe(label)}</span></div></div>` +
+        `<div class="ctx-mini-slot__meta"><span class="ctx-slot__state ctx-slot__state--${safe(st)}">${stateLabel(st)}</span></div></div>`;
+    }
+    const valStr = p.isActive ? (ctx ? pctStr : kfmt(p.used)) : (p.cached ? `${kfmt(p.cached)} held` : "empty");
     return `<div class="ctx-slot">` +
       `<div class="ctx-slot__meta"><span class="ctx-slot__name"><span>${safe(label)}</span><span class="ctx-slot__state ctx-slot__state--${safe(st)}">${stateLabel(st)}</span></span>` +
       `<span class="ctx-slot__val"${toneAttr}>${safe(valStr)}</span></div>` +
       `<div class="ctx-slot__bar" data-tip="${safe(tip)}">` +
-      `<span class="ctx-slot__seg ctx-slot__seg--cached" data-hl="cached" style="width:${segW(p.cached)}"></span>` +
-      `<span class="ctx-slot__seg ctx-slot__seg--read" data-hl="read" style="width:${segW(p.read)}"></span>` +
-      `<span class="ctx-slot__seg ctx-slot__seg--answer" data-hl="answer" style="width:${segW(p.answer)}"></span>` +
+      `<span class="ctx-slot__seg ctx-slot__seg--cached" data-hl="cached" style="width:${segW(p.cached, p)}"></span>` +
+      `<span class="ctx-slot__seg ctx-slot__seg--read" data-hl="read" style="width:${segW(p.read, p)}"></span>` +
+      `<span class="ctx-slot__seg ctx-slot__seg--answer" data-hl="answer" style="width:${segW(p.answer, p)}"></span>` +
       `</div></div>`;
   }).join("");
-  wrap.innerHTML = `<div class="ctx-slots__head"><span class="ctx-slots__title">Active slots</span><span class="muted small">${safe(headText)}</span></div>${rows}`;
+  const body = useBar
+    ? items
+    : `<div class="ctx-slots-grid" style="grid-template-columns:repeat(${shown.length}, minmax(0, 1fr))">${items}</div>`;
+  wrap.innerHTML = `<div class="ctx-slots__head"><span class="ctx-slots__title">Active slots</span><span class="muted small">${safe(headText)}</span></div>${body}`;
   wrap.hidden = false;
+  // Light up any phase currently active across any slot in the shared legend.
+  const anyRead = active.some((s) => s.state === "reading");
+  const anyAnswer = active.some((s) => s.state === "decoding" || s.state === "generating");
+  const rRow = $("ctx-row-read"), aRow = $("ctx-row-answer");
+  if (rRow && rRow.classList) rRow.classList.toggle("is-now", anyRead);
+  if (aRow && aRow.classList) aRow.classList.toggle("is-now", anyAnswer);
 }
 function renderContext(live, eng, last, on) {
   const c = contextParts(live, eng, last, on), ARC = 235.6;
@@ -728,6 +792,18 @@ function renderContext(live, eng, last, on) {
   for (const k of ["cached", "read", "answer", "free"]) {
     $(`ctx-leg-${k}`).textContent = c.ctx || k !== "free" ? kfmt(c[k]) : "–";
     $(`ctx-row-${k}`).classList.toggle("is-now", c.now === k);
+  }
+  const singleBar = $("ctx-single-bar");
+  if (singleBar) {
+    const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
+    const segW = (v) => c.ctx > 0 && v > 0 ? `${(v * c.scale / c.ctx * 100).toFixed(2)}%` : "0%";
+    const pctStr = c.pct == null ? "–" : `${c.pct}%`;
+    const tip = `Cached ${kfmt(c.cached)}, reading ${kfmt(c.read)}, answer ${kfmt(c.answer)}, free ${kfmt(c.free)}`;
+    singleBar.innerHTML = `<div class="mem-bar-head"><strong${c.tone ? ` data-tone="${c.tone}"` : ""}>${safe(pctStr)}</strong><span>${safe(c.ctx ? `${kfmt(c.used)} / ${ctxfmt(c.ctx)}` : "–")}</span></div>` +
+      `<div class="ctx-slot__bar ctx-slot__bar--lg" data-tip="${safe(tip)}">` +
+      `<span class="ctx-slot__seg ctx-slot__seg--cached" data-hl="cached" style="width:${segW(c.cached)}"></span>` +
+      `<span class="ctx-slot__seg ctx-slot__seg--read" data-hl="read" style="width:${segW(c.read)}"></span>` +
+      `<span class="ctx-slot__seg ctx-slot__seg--answer" data-hl="answer" style="width:${segW(c.answer)}"></span></div>`;
   }
   $("ctx-note").hidden = !c.queued;
   if (typeof renderContextSlots === "function") renderContextSlots(live, eng);
@@ -808,14 +884,16 @@ function renderMonitor(live, hw, st, eng, h, last, requests, totals, kept, bottl
     gpuParts.push(per((g) => (g.util == null ? "–" : `${fmt(g.util)}%`)));
   } else {
     gpuParts.push(st.gpu_name || (st.gpu_note ? "not available" : ""));
-    if (hw.gpu_mem_util != null) gpuParts.push(`mem ctrl ${fmt(hw.gpu_mem_util)}%`);
     if (hw.gpu_sm_clock_mhz != null) gpuParts.push(`${fmt(hw.gpu_sm_clock_mhz)} MHz`);
   }
   const throttle = decodeThrottleReasons(hw.gpu_throttle_reasons);
-  if (throttle.length) gpuParts.push(`throttled: ${throttle.join(", ")}`);
+  const gpuTipParts = [];
+  if (hw.gpu_mem_util != null) gpuTipParts.push(`Memory controller: ${fmt(hw.gpu_mem_util)}%`);
+  if (hw.gpu_mem_clock_mhz != null) gpuTipParts.push(`Memory clock: ${fmt(hw.gpu_mem_clock_mhz)} MHz`);
+  if (throttle.length) gpuTipParts.push(`NVML throttle reasons active: ${throttle.join(", ")}`);
   setMetric("gpu", hw.gpu_util == null ? null : fmt(hw.gpu_util), "%",
             gpuParts.filter(Boolean).join(" · "),
-            throttle.length ? `NVML throttle reasons active: ${throttle.join(", ")}` : (hw.gpu_mem_clock_mhz != null ? `Memory clock: ${fmt(hw.gpu_mem_clock_mhz)} MHz` : ""));
+            gpuTipParts.join(" · "));
   spark("sp-gpu", h.gpu_util, 100);
   const hasVramAlloc = !multi && (hw.gpu_mem_alloc != null || (eng.vram_used_mib || 0) > 0);
   let vramSub, vramTip = "";
