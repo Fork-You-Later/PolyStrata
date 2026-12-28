@@ -154,6 +154,8 @@ class MemoryBreakdownTests(unittest.TestCase):
         src = "\n".join([
             function_source(app_js, "decodeThrottleReasons"),
             function_source(app_js, "fmtBytes"),
+            function_source(app_js, "renderGaugeTier"),
+            function_source(app_js, "renderDiskTier"),
             function_source(app_js, "renderTierCol"),
             function_source(app_js, "renderMemoryBreakdown"),
         ])
@@ -201,6 +203,8 @@ console.log(JSON.stringify({{ t0, t1, hidden: els["mem-card"].hidden, sum: els["
         app_js = (WEB / "app.js").read_text(encoding="utf-8")
         src = "\n".join([
             function_source(app_js, "fmtBytes"),
+            function_source(app_js, "renderGaugeTier"),
+            function_source(app_js, "renderDiskTier"),
             function_source(app_js, "renderTierCol"),
             function_source(app_js, "renderMemoryBreakdown"),
         ])
@@ -216,12 +220,15 @@ renderMemoryBreakdown({{
   experts: {{ vram: 6680, total: 10496, offloaded: 3816, cpu_threads: 6 }},
   disk: {{ items: [{{ key: "model", label: "Model", bytes: 15 * 1073741824 }}], total_bytes: 15 * 1073741824, conv_cache_quota_bytes: 4 * 1073741824 }},
 }});
-console.log(JSON.stringify({{ tiers: els["mem-tiers"].innerHTML, exp: els["mem-experts"].innerHTML }}));
+console.log(JSON.stringify({{ vram: els["mem-vram-gauge"].innerHTML, ram: els["mem-ram-gauge"].innerHTML, disk: els["mem-disk"].innerHTML, exp: els["mem-experts"].innerHTML }}));
 """
         out = json.loads(subprocess.check_output([NODE, "-e", script], text=True))
-        self.assertIn("GPU VRAM", out["tiers"])
-        self.assertIn("System RAM", out["tiers"])
-        self.assertIn("NVMe Disk", out["tiers"])
+        self.assertIn("gauge-seg--experts", out["vram"])
+        self.assertIn("data-hl=", out["vram"])
+        self.assertIn("gauge-seg--engine-ram", out["ram"])
+        self.assertIn("data-hl=", out["ram"])
+        self.assertIn("Model", out["disk"])
+        self.assertIn("data-hl=", out["disk"])
         self.assertIn("6680 in VRAM", out["exp"])
 
     def test_ple_gguf_and_draft_vocab_disk_tracking(self):

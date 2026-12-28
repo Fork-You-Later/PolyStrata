@@ -98,80 +98,81 @@
         <!-- filled by app.js: Speed, GPU load, VRAM, GPU temp, Power, PCIe, CPU, Disk read -->
       </div>
 
-      <div class="monitor-row">
-        <div class="st-card ctx-card">
+      <div class="gauge-row">
+        <div class="st-card ctx-card hl-scope" id="ctx-card">
           <span class="card-title">Context fill</span>
           <div class="ctx-gauge">
             <svg class="st-gauge" viewBox="0 0 120 120" aria-hidden="true">
               <circle class="st-gauge__track" cx="60" cy="60" r="50" fill="none" stroke-width="10" stroke-linecap="round"
                       stroke-dasharray="235.6 314.2" transform="rotate(135 60 60)"/>
-              <circle class="st-gauge__fill ctx-seg ctx-seg--cached" id="ctx-seg-cached" cx="60" cy="60" r="50" fill="none" stroke-width="10"
+              <circle class="st-gauge__fill ctx-seg ctx-seg--cached" id="ctx-seg-cached" data-hl="cached" cx="60" cy="60" r="50" fill="none" stroke-width="10"
                       stroke-dasharray="0 314.2" transform="rotate(135 60 60)"/>
-              <circle class="st-gauge__fill ctx-seg ctx-seg--read" id="ctx-seg-read" cx="60" cy="60" r="50" fill="none" stroke-width="10"
+              <circle class="st-gauge__fill ctx-seg ctx-seg--read" id="ctx-seg-read" data-hl="read" cx="60" cy="60" r="50" fill="none" stroke-width="10"
                       stroke-dasharray="0 314.2" transform="rotate(135 60 60)"/>
-              <circle class="st-gauge__fill ctx-seg ctx-seg--answer" id="ctx-seg-answer" cx="60" cy="60" r="50" fill="none" stroke-width="10"
+              <circle class="st-gauge__fill ctx-seg ctx-seg--answer" id="ctx-seg-answer" data-hl="answer" cx="60" cy="60" r="50" fill="none" stroke-width="10"
                       stroke-dasharray="0 314.2" transform="rotate(135 60 60)"/>
             </svg>
             <div class="ctx-gauge__label"><span class="ctx-gauge__pct" id="ctx-pct">0%</span><span class="muted" id="ctx-sub">&ndash;</span></div>
           </div>
           <!-- #4636: what fills the context window, in words as well as colour; the row of what the server does now is bold -->
           <ul class="ctx-legend">
-            <li id="ctx-row-cached" title="Prompt tokens the engine already had in its cache, so they were not read again."><span class="ctx-key ctx-key--cached"></span><span>Cached</span><span class="muted" id="ctx-leg-cached">&ndash;</span></li>
-            <li id="ctx-row-read" title="Prompt tokens being read now."><span class="ctx-key ctx-key--read"></span><span>Reading</span><span class="muted" id="ctx-leg-read">&ndash;</span></li>
-            <li id="ctx-row-answer" title="Tokens of the answer written so far."><span class="ctx-key ctx-key--answer"></span><span>Answer</span><span class="muted" id="ctx-leg-answer">&ndash;</span></li>
-            <li id="ctx-row-free" title="Room left in this model&rsquo;s context window."><span class="ctx-key ctx-key--free"></span><span>Free</span><span class="muted" id="ctx-leg-free">&ndash;</span></li>
+            <li id="ctx-row-cached" data-hl="cached" title="Prompt tokens the engine already had in its cache, so they were not read again."><span class="ctx-key ctx-key--cached"></span><span>Cached</span><span class="muted" id="ctx-leg-cached">&ndash;</span></li>
+            <li id="ctx-row-read" data-hl="read" title="Prompt tokens being read now."><span class="ctx-key ctx-key--read"></span><span>Reading</span><span class="muted" id="ctx-leg-read">&ndash;</span></li>
+            <li id="ctx-row-answer" data-hl="answer" title="Tokens of the answer written so far."><span class="ctx-key ctx-key--answer"></span><span>Answer</span><span class="muted" id="ctx-leg-answer">&ndash;</span></li>
+            <li id="ctx-row-free" data-hl="free" title="Room left in this model&rsquo;s context window."><span class="ctx-key ctx-key--free"></span><span>Free</span><span class="muted" id="ctx-leg-free">&ndash;</span></li>
           </ul>
           <p class="small muted ctx-note" id="ctx-note" hidden>Waiting in the queue</p>
-          <div class="bar-row"><span>Experts in VRAM</span><span class="muted" id="slots-text">&ndash;</span></div>
-          <div class="st-progress"><div class="st-progress__bar" id="slots-bar" style="width:0%"></div></div>
-          <div class="bar-row"><span>System RAM</span><span class="muted" id="ram-text">&ndash;</span></div>
-          <div class="st-progress" id="ram-progress"><div class="st-progress__bar" id="ram-bar" style="width:0%"></div></div>
-          <div class="bar-row" id="swap-row" hidden><span>System Swap</span><span class="muted" id="swap-text">&ndash;</span></div>
-          <div class="st-progress" id="swap-progress" hidden><div class="st-progress__bar" id="swap-bar" style="width:0%"></div></div>
-          <div class="bar-row"><span>GPU temperature</span><span class="muted" id="temp-text">&ndash;</span></div>
-          <div class="st-progress" data-tone="warn"><div class="st-progress__bar" id="temp-bar" style="width:0%"></div></div>
-        </div>
-        <div class="st-card req-card">
-          <div class="req-head"><div class="req-head-left"><span class="card-title">Recent requests</span><span class="st-badge req-avg" id="req-avg" hidden></span></div>
-            <div class="req-head-actions">
-              <a class="st-btn st-btn--secondary st-btn--compact" id="req-export-csv" href="api/export?format=csv" download="polystrata-requests.csv" title="Download request history as CSV">CSV</a>
-              <a class="st-btn st-btn--secondary st-btn--compact" id="req-export-json" href="api/export?format=json" download="polystrata-metrics.json" title="Download full metrics snapshot as JSON">JSON</a>
-              <button class="st-btn st-btn--secondary" id="req-all" hidden>Show all</button>
-            </div></div>
-          <div class="table-wrap" id="req-wrap">
-            <table class="st-table">
-              <thead><tr><th>Time</th><th>Status</th><th class="num">Prompt</th><th class="num">Reused</th><th class="num">Output</th>
-                <th class="num" title="New prompt tokens per second, excluding reused cache tokens (engine prompt time)">Prefill t/s</th><th class="num">Decode t/s</th><th class="num" id="req-hit" title="While writing the answer: the share of the experts looked up that were already in VRAM. Experts the GPU read over PCIe (--pcie-frac) are not counted in it; their share of all routed experts is shown after it (+N% PCIe)">VRAM hit rate</th><th class="num">Duration</th></tr></thead>
-              <tbody id="req-body"><tr><td colspan="9" class="muted">No requests yet</td></tr></tbody>
-            </table>
-          </div>
-          <p class="muted req-totals" id="req-totals"></p>
-        </div>
-      </div>
 
-      <div class="st-card cc-card" id="cc-card">
-        <div class="req-head"><span class="card-title">Conversation cache</span><span class="muted small" id="cc-sum"></span></div>
-        <div class="cc-bars" id="cc-bars" hidden>
-          <div><div class="bar-row"><span>Parked conversations</span><span class="muted" id="cc-slots-text">&ndash;</span></div>
-            <div class="st-progress"><div class="st-progress__bar" id="cc-slots-bar" style="width:0%"></div></div></div>
-          <div><div class="bar-row"><span>Their memory (RAM)</span><span class="muted" id="cc-mem-text">&ndash;</span></div>
-            <div class="st-progress"><div class="st-progress__bar" id="cc-mem-bar" style="width:0%"></div></div></div>
+          <div class="ctx-cc" id="cc-card">
+            <div class="ctx-cc__head"><span class="ctx-cc__title">Conversation cache</span><span class="muted small" id="cc-sum"></span></div>
+            <div class="cc-bars cc-bars--compact" id="cc-bars" hidden>
+              <div><div class="bar-row"><span>Parked</span><span class="muted" id="cc-slots-text">&ndash;</span></div>
+                <div class="st-progress"><div class="st-progress__bar" id="cc-slots-bar" style="width:0%"></div></div></div>
+              <div><div class="bar-row"><span>RAM</span><span class="muted" id="cc-mem-text">&ndash;</span></div>
+                <div class="st-progress"><div class="st-progress__bar" id="cc-mem-bar" style="width:0%"></div></div></div>
+            </div>
+            <dl class="facts facts--compact" id="cc-facts"></dl>
+            <p class="muted small cc-note" id="cc-note"></p>
+          </div>
         </div>
-        <dl class="facts" id="cc-facts"></dl>
-        <p class="muted small cc-note" id="cc-note"></p>
+
+        <div class="st-card gauge-card hl-scope" id="vram-card" hidden>
+          <div class="req-head"><span class="card-title">GPU VRAM</span><span class="st-badge st-badge--generating" id="mem-exact-badge" hidden>Exact</span></div>
+          <div id="mem-vram-gauge"></div>
+        </div>
+
+        <div class="st-card gauge-card hl-scope" id="ram-card" hidden>
+          <div class="req-head"><span class="card-title">System RAM</span></div>
+          <div id="mem-ram-gauge"></div>
+          <div class="gauge-foot">
+            <div class="bar-row"><span>System RAM used</span><span class="muted" id="ram-text">&ndash;</span></div>
+            <div class="st-progress" id="ram-progress"><div class="st-progress__bar" id="ram-bar" style="width:0%"></div></div>
+            <div class="bar-row" id="swap-row" hidden><span>System Swap</span><span class="muted" id="swap-text">&ndash;</span></div>
+            <div class="st-progress" id="swap-progress" hidden><div class="st-progress__bar" id="swap-bar" style="width:0%"></div></div>
+          </div>
+        </div>
       </div>
 
       <div class="st-card mem-card" id="mem-card" hidden>
         <div class="req-head">
           <div class="req-head-left">
-            <span class="card-title">Memory &amp; Placement</span>
-            <span class="st-badge st-badge--generating" id="mem-exact-badge" hidden>Exact engine map</span>
+            <span class="card-title">Placement &amp; Residency</span>
           </div>
           <span class="muted small" id="mem-sum"></span>
         </div>
-        <div class="tier-grid" id="mem-tiers"></div>
         <div class="expert-strip" id="mem-experts" hidden></div>
         <div class="mem-matrix" id="mem-matrix" hidden></div>
+        <div class="host-strip">
+          <div class="host-strip__item"><div class="bar-row"><span>Experts in VRAM</span><span class="muted" id="slots-text">&ndash;</span></div>
+            <div class="st-progress"><div class="st-progress__bar" id="slots-bar" style="width:0%"></div></div></div>
+          <div class="host-strip__item"><div class="bar-row"><span>GPU temperature</span><span class="muted" id="temp-text">&ndash;</span></div>
+            <div class="st-progress" data-tone="warn"><div class="st-progress__bar" id="temp-bar" style="width:0%"></div></div></div>
+        </div>
+      </div>
+
+      <div class="st-card disk-card hl-scope" id="disk-card" hidden>
+        <div class="req-head"><span class="card-title">NVMe Disk</span><span class="muted small" id="disk-sum"></span></div>
+        <div id="mem-disk"></div>
       </div>
 
       <div class="st-card ops-card" id="ops-card" hidden>
@@ -196,18 +197,21 @@
         </div>
       </div>
 
-      <div class="st-card ttrace-card" id="profile-card" data-open="false" hidden>
-        <div class="ttrace-head">
-          <button class="ttrace-toggle" id="profile-toggle" type="button" aria-expanded="false" aria-controls="profile-body">
-            <span class="ttrace-chev" aria-hidden="true">&#9656;</span>
-            <span class="card-title">Active Profile &amp; Flags</span>
-            <span class="muted small ttrace-meta" id="profile-meta">Click to inspect engine args &amp; env flags</span>
-          </button>
+      <div class="st-card req-card">
+        <div class="req-head"><div class="req-head-left"><span class="card-title">Recent requests</span><span class="st-badge req-avg" id="req-avg" hidden></span></div>
+          <div class="req-head-actions">
+            <a class="st-btn st-btn--secondary st-btn--compact" id="req-export-csv" href="api/export?format=csv" download="polystrata-requests.csv" title="Download request history as CSV">CSV</a>
+            <a class="st-btn st-btn--secondary st-btn--compact" id="req-export-json" href="api/export?format=json" download="polystrata-metrics.json" title="Download full metrics snapshot as JSON">JSON</a>
+            <button class="st-btn st-btn--secondary" id="req-all" hidden>Show all</button>
+          </div></div>
+        <div class="table-wrap" id="req-wrap">
+          <table class="st-table">
+            <thead><tr><th>Time</th><th>Status</th><th class="num">Prompt</th><th class="num">Reused</th><th class="num">Output</th>
+              <th class="num" title="New prompt tokens per second, excluding reused cache tokens (engine prompt time)">Prefill t/s</th><th class="num">Decode t/s</th><th class="num" id="req-hit" title="While writing the answer: the share of the experts looked up that were already in VRAM. Experts the GPU read over PCIe (--pcie-frac) are not counted in it; their share of all routed experts is shown after it (+N% PCIe)">VRAM hit rate</th><th class="num">Duration</th></tr></thead>
+            <tbody id="req-body"><tr><td colspan="9" class="muted">No requests yet</td></tr></tbody>
+          </table>
         </div>
-        <div class="ttrace-body" id="profile-body" hidden>
-          <div class="prof-chips" id="profile-chips"></div>
-          <div class="table-wrap" id="profile-table-wrap"></div>
-        </div>
+        <p class="muted req-totals" id="req-totals"></p>
       </div>
 
       <div class="st-card ttrace-card" id="log-card" data-open="false">
@@ -304,6 +308,19 @@
       <div class="st-card">
         <span class="card-title">Model and engine</span>
         <dl class="facts" id="facts-engine"></dl>
+      </div>
+      <div class="st-card ttrace-card" id="profile-card" data-open="false" hidden>
+        <div class="ttrace-head">
+          <button class="ttrace-toggle" id="profile-toggle" type="button" aria-expanded="false" aria-controls="profile-body">
+            <span class="ttrace-chev" aria-hidden="true">&#9656;</span>
+            <span class="card-title">Active Profile &amp; Flags</span>
+            <span class="muted small ttrace-meta" id="profile-meta">Click to inspect engine args &amp; env flags</span>
+          </button>
+        </div>
+        <div class="ttrace-body" id="profile-body" hidden>
+          <div class="prof-chips" id="profile-chips"></div>
+          <div class="table-wrap" id="profile-table-wrap"></div>
+        </div>
       </div>
       <div class="st-card">
         <span class="card-title">This PC</span>
