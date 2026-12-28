@@ -1139,10 +1139,16 @@ function renderMemoryBreakdown(mb, engineInfo) {
   const v = mb.vram || {}, r = mb.ram || {}, d = mb.disk || {}, ex = mb.experts || {};
   const exactBadge = $("mem-exact-badge");
   if (exactBadge) exactBadge.hidden = !v.exact_engine_breakdown;
-  const sum = $("mem-sum");
-  if (sum) sum.textContent = d.total_bytes ? `${gb(d.total_bytes)} GB files on disk` : "";
-
   const fmtB = typeof fmtBytes === "function" ? fmtBytes : (b) => `${gb(b)} GB`;
+  const sum = $("mem-sum");
+  if (sum) {
+    const convU = Math.max(0, d.conv_cache_used_bytes || 0);
+    const totalAll = (d.total_bytes || 0) + convU;
+    sum.textContent = totalAll > 0
+      ? (convU > 0 ? `${gb(totalAll)} GB on disk (${gb(d.total_bytes || 0)} GB files + ${fmtB(convU)} cache)` : `${gb(d.total_bytes || 0)} GB files on disk`)
+      : "";
+  }
+
   const tiersEl = $("mem-tiers");
   if (tiersEl) {
     const cols = [];
@@ -1243,7 +1249,7 @@ function renderMemoryBreakdown(mb, engineInfo) {
         const rlB = Math.max(0, r.ram_cold_lut_bytes || 0);
         const rrB = Math.max(0, r.ram_row_ring_bytes || 0);
         const rhkB = Math.max(0, r.ram_host_kv_bytes || 0);
-        const hostLabel = (r.ple_mode === "direct" || r.ple_mode === "mmap") ? `Buffers & PLE pages (${r.ple_mode})` : "Engine buffers & host copies";
+        const hostLabel = (r.ple_mode === "direct" || r.ple_mode === "mmap") ? `Buffers & PLE (${r.ple_mode})` : "Engine buffers & host copies";
         if (r.ram_mirror_covers_experts && rpB > 0) {
           // mirror_blocks_ already holds offloaded experts (+ spare slots); file-mapped pages were dropped.
           const known = rpB + rlB + rrB + rhkB;
