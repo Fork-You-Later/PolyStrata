@@ -122,19 +122,7 @@
             <li id="ctx-row-free" data-hl="free" title="Room left in this model&rsquo;s context window."><span class="ctx-key ctx-key--free"></span><span>Free</span><span class="muted" id="ctx-leg-free">&ndash;</span></li>
           </ul>
           <p class="small muted ctx-note" id="ctx-note" hidden>Waiting in the queue</p>
-
-          <div class="ctx-cc" id="cc-card">
-            <div class="ctx-cc__head"><span class="ctx-cc__title">Conversation cache</span><span class="muted small" id="cc-sum"></span></div>
-            <div class="ctx-cc__meta muted small" id="cc-kv-meta"></div>
-            <div class="cc-bars cc-bars--compact" id="cc-bars" hidden>
-              <div><div class="bar-row"><span>Parked</span><span class="muted" id="cc-slots-text">&ndash;</span></div>
-                <div class="st-progress"><div class="st-progress__bar" id="cc-slots-bar" style="width:0%"></div></div></div>
-              <div><div class="bar-row"><span>RAM</span><span class="muted" id="cc-mem-text">&ndash;</span></div>
-                <div class="st-progress"><div class="st-progress__bar" id="cc-mem-bar" style="width:0%"></div></div></div>
-            </div>
-            <dl class="facts facts--compact" id="cc-facts"></dl>
-            <p class="muted small cc-note" id="cc-note"></p>
-          </div>
+          <div class="ctx-cc__meta muted small" id="cc-kv-meta"></div>
         </div>
 
         <div class="st-card disk-card hl-scope" id="disk-card" hidden>
@@ -149,7 +137,14 @@
             <span class="card-title">Dynamic Storage</span>
             <span class="st-badge st-badge--generating" id="mem-exact-badge" hidden>Exact</span>
           </div>
-          <span class="muted small" id="dyn-sum"></span>
+          <div class="req-head-actions">
+            <select class="st-input mem-view-select" id="mem-view-mode" aria-label="Dynamic storage chart style" title="Switch VRAM / RAM visualization style">
+              <option value="ring">Arc gauge</option>
+              <option value="bar">Horizontal bar</option>
+              <option value="grid">Box grid</option>
+            </select>
+            <span class="muted small" id="dyn-sum"></span>
+          </div>
         </div>
         <div class="dyn-tier-grid">
           <div class="dyn-col hl-scope gauge-card" id="vram-card" hidden>
@@ -167,6 +162,17 @@
           <div class="dyn-col hl-scope" id="cache-col">
             <div class="dyn-col__title">Caches &amp; Dynamic NVMe</div>
             <div id="mem-dyn"></div>
+            <div class="ctx-cc" id="cc-card">
+              <div class="ctx-cc__head"><span class="ctx-cc__title">Conversation cache</span><span class="muted small" id="cc-sum"></span></div>
+              <div class="cc-bars cc-bars--compact" id="cc-bars" hidden>
+                <div><div class="bar-row"><span>Parked (RAM)</span><span class="muted" id="cc-slots-text">&ndash;</span></div>
+                  <div class="st-progress"><div class="st-progress__bar" id="cc-slots-bar" style="width:0%"></div></div></div>
+                <div><div class="bar-row"><span>RAM memory</span><span class="muted" id="cc-mem-text">&ndash;</span></div>
+                  <div class="st-progress"><div class="st-progress__bar" id="cc-mem-bar" style="width:0%"></div></div></div>
+              </div>
+              <dl class="facts facts--compact" id="cc-facts"></dl>
+              <p class="muted small cc-note" id="cc-note"></p>
+            </div>
           </div>
         </div>
       </div>

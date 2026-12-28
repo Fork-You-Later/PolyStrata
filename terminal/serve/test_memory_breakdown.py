@@ -176,7 +176,7 @@ renderMemoryBreakdown({{
 }});
 console.log(JSON.stringify({{ t0, t1, hidden: els["mem-card"].hidden, sum: els["mem-sum"].textContent, captured }}));
 """
-        out = subprocess.check_output([NODE, "-e", script], text=True)
+        out = subprocess.check_output([NODE], input=script, text=True)
         data = json.loads(out)
         self.assertEqual(data["t0"], [])
         self.assertEqual(data["t1"], ["SW power cap", "HW thermal"])
@@ -222,7 +222,7 @@ renderMemoryBreakdown({{
 }});
 console.log(JSON.stringify({{ vram: els["mem-vram-gauge"].innerHTML, ram: els["mem-ram-gauge"].innerHTML, disk: els["mem-disk"].innerHTML, exp: els["mem-experts"].innerHTML }}));
 """
-        out = json.loads(subprocess.check_output([NODE, "-e", script], text=True))
+        out = json.loads(subprocess.check_output([NODE], input=script, text=True))
         self.assertIn("gauge-seg--experts", out["vram"])
         self.assertIn("data-hl=", out["vram"])
         self.assertIn("gauge-seg--experts", out["ram"])
@@ -493,7 +493,7 @@ renderPlacementMatrix({{
 }}, {{}});
 console.log(JSON.stringify({{ full, dense: els["mem-matrix"].innerHTML }}));
 """
-        out = subprocess.check_output([NODE, "-e", script], text=True)
+        out = subprocess.check_output([NODE], input=script, text=True)
         data = json.loads(out)
         for token in ("Experts", "Dense &amp; MTP", "KV cache (nvfp4)", "PLE / Engram", "Vision (mmproj)", "Conv cache", "OS Standby", "Disk read"):
             self.assertIn(token, data["full"])
@@ -532,7 +532,7 @@ console.log(JSON.stringify({{
   whisker: els["ops-whisker"].innerHTML,
 }}));
 """
-        out = subprocess.check_output([NODE, "-e", script], text=True)
+        out = subprocess.check_output([NODE], input=script, text=True)
         data = json.loads(out)
         self.assertIn("STRATA_TEST", data["prof"])
         self.assertIn("mmap", data["chips"])
@@ -567,7 +567,7 @@ console.log(JSON.stringify({{
   acc: parsePromScalar(text, "vllm:spec_decode_num_accepted_tokens_total"),
 }}));
 """
-        out = subprocess.check_output([NODE, "-e", script], text=True)
+        out = subprocess.check_output([NODE], input=script, text=True)
         data = json.loads(out)
         self.assertEqual(data["hist"]["count"], 10)
         self.assertAlmostEqual(data["hist"]["mean"], 0.35, places=3)

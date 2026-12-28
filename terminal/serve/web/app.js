@@ -502,13 +502,10 @@ function renderConvCache(c) {
   const kvMeta = $("cc-kv-meta");
   if (kvMeta) {
     const mb = lastMetrics && lastMetrics.memory_breakdown;
-    const v = (mb && mb.vram) || {}, d = (mb && mb.disk) || {};
+    const v = (mb && mb.vram) || {};
     const parts = [];
     if (v.kv_quant) parts.push(`KV: ${v.kv_quant}`);
     if (v.max_context) parts.push(`max ${fmt(v.max_context)} tok`);
-    if (d.conv_cache_used_bytes > 0) {
-      parts.push(`NVMe cache: ${fmtBytes(d.conv_cache_used_bytes)}${d.conv_cache_quota_bytes ? ` / ${fmtBytes(d.conv_cache_quota_bytes)}` : ""}`);
-    }
     kvMeta.textContent = parts.join(" · ");
   }
   $("cc-note").textContent = c.enabled
@@ -993,30 +990,25 @@ function fmtBytes(b) {
   return `${fmt(b, 0)} B`;
 }
 
+let memViewMode = (() => { try { return localStorage.getItem("strata.memView") || "ring"; } catch (e) { return "ring"; } })();
+if (typeof document !== "undefined" && document.getElementById) {
+  const sel = document.getElementById("mem-view-mode");
+  if (sel) {
+    sel.value = memViewMode;
+    sel.addEventListener("change", () => {
+      memViewMode = sel.value || "ring";
+      try { localStorage.setItem("strata.memView", memViewMode); } catch (e) {}
+      if (typeof lastMetrics !== "undefined" && lastMetrics && typeof renderMemoryBreakdown === "function") {
+        renderMemoryBreakdown(lastMetrics.memory_breakdown, lastMetrics.engine);
+      }
+    });
+  }
+}
+
 function renderGaugeTier(bigText, subText, total, parts, note, thresholds) {
   const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
   const valid = total > 0 ? parts.filter((p) => p.val > 0) : [];
-  const C = 314.159, ARC = 235.619;
-  let off = 0;
-  const arcs = valid.map((p) => {
-    const key = p.cls;
-    const frac = Math.min(1, p.val / total);
-    const len = frac * ARC;
-    const pct = frac * 100;
-    const dashOff = (-off).toFixed(2);
-    off += len;
-    return `<circle class="gauge-seg gauge-seg--${safe(p.cls)}" data-hl="${safe(key)}" cx="60" cy="60" r="50" ` +
-      `stroke-dasharray="${len.toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${dashOff}" transform="rotate(135 60 60)" ` +
-      `data-tip="${safe(p.label)}: ${safe(p.text)} (${fmt(pct, 1)}%)${p.tip ? " — " + safe(p.tip) : ""}"/>`;
-  }).join("");
   const thList = Array.isArray(thresholds) ? thresholds.filter((t) => t && t.label) : [];
-  const ticks = thList.filter((t) => typeof t.posPct === "number" && t.posPct >= 0 && t.posPct <= 100).map((t) => {
-    const ang = ((135 + 2.7 * t.posPct) * Math.PI) / 180;
-    const x1 = (60 + 43 * Math.cos(ang)).toFixed(1), y1 = (60 + 43 * Math.sin(ang)).toFixed(1);
-    const x2 = (60 + 57 * Math.cos(ang)).toFixed(1), y2 = (60 + 57 * Math.sin(ang)).toFixed(1);
-    const col = t.tone === "danger" ? "var(--st-danger)" : t.tone === "warn" ? "var(--st-warn)" : "var(--st-accent)";
-    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}" stroke-width="2.2" stroke-linecap="round" data-tip="${safe(t.tip || t.label)}"/>`;
-  }).join("");
   const limitRows = thList.map((t) =>
     `<div class="tier-limit tier-limit--${safe(t.tone || "ok")}" data-tip="${safe(t.tip || t.label)}">` +
     `<span class="tier-limit__dot"></span><span><strong>${safe(t.label)}</strong>${t.detail ? ` · ${safe(t.detail)}` : ""}</span></div>`
@@ -1029,45 +1021,83 @@ function renderGaugeTier(bigText, subText, total, parts, note, thresholds) {
     return `<li${clsAttr} data-hl="${safe(key)}"${tipAttr}><span class="mem-dot mem-dot--${safe(p.cls)}"></span><span class="tier-list__name">${safe(p.label)}</span>` +
       `<span class="tier-list__val">${safe(p.text)}</span><span class="tier-list__pct">${pct < 1 && pct > 0 ? "<1" : fmt(pct, 0)}%</span></li>`;
   }).join("");
-  return `<div class="ctx-gauge"><svg class="st-gauge" viewBox="0 0 120 120" aria-hidden="true">` +
-    `<circle class="st-gauge__track" cx="60" cy="60" r="50" fill="none" stroke-width="10" stroke-linecap="round" ` +
-    `stroke-dasharray="${ARC.toFixed(2)} ${C.toFixed(2)}" transform="rotate(135 60 60)"/>${arcs}${ticks}</svg>` +
-    `<div class="ctx-gauge__label"><span class="ctx-gauge__pct">${safe(bigText)}</span><span class="muted">${safe(subText)}</span></div></div>` +
-    `<ul class="tier-list">${rows}</ul>` +
+  const mode = typeof memViewMode === "string" ? memViewMode : "ring";
+  let visual = "";
+  if (mode === "bar") {
+    const segs = valid.map((p) => {
+      const pct = Math.min(100, (100 * p.val) / total);
+      return `<span class="mem-seg mem-seg--${safe(p.cls)}" data-hl="${safe(p.cls)}" style="width:${pct.toFixed(2)}%" data-tip="${safe(p.label)}: ${safe(p.text)} (${fmt(pct, 1)}%)${p.tip ? " — " + safe(p.tip) : ""}"></span>`;
+    }).join("");
+    const ticks = thList.filter((t) => typeof t.posPct === "number" && t.posPct >= 0 && t.posPct <= 100).map((t) =>
+      `<span class="mem-thresh mem-thresh--${safe(t.tone || "ok")}" style="left:${t.posPct.toFixed(2)}%" data-tip="${safe(t.tip || t.label)}"></span>`
+    ).join("");
+    visual = `<div class="mem-bar-head"><strong>${safe(bigText)}</strong><span>${safe(subText)}</span></div>` +
+      `<div class="mem-stack-wrap"><div class="mem-stack">${segs}</div>${ticks}</div>`;
+  } else if (mode === "grid") {
+    const N = 40;
+    const raw = valid.map((p) => (p.val / total) * N);
+    const counts = raw.map((x) => Math.floor(x));
+    let rem = N - counts.reduce((a, b) => a + b, 0);
+    const order = raw.map((x, i) => [x - Math.floor(x), i]).sort((a, b) => b[0] - a[0]);
+    for (let k = 0; k < order.length && rem > 0; k++, rem--) counts[order[k][1]]++;
+    const cells = [];
+    valid.forEach((p, i) => {
+      const pct = (100 * p.val) / total;
+      const tip = `${safe(p.label)}: ${safe(p.text)} (${fmt(pct, 1)}%)${p.tip ? " — " + safe(p.tip) : ""}`;
+      for (let c = 0; c < counts[i]; c++) {
+        cells.push(`<span class="mem-waffle__cell mem-seg--${safe(p.cls)}" data-hl="${safe(p.cls)}" data-tip="${tip}"></span>`);
+      }
+    });
+    visual = `<div class="mem-bar-head"><strong>${safe(bigText)}</strong><span>${safe(subText)}</span></div>` +
+      `<div class="mem-waffle" role="img" aria-label="${safe(bigText)} ${safe(subText)}">${cells.join("")}</div>`;
+  } else {
+    const C = 314.159, ARC = 235.619;
+    let off = 0;
+    const arcs = valid.map((p) => {
+      const frac = Math.min(1, p.val / total);
+      const len = frac * ARC;
+      const pct = frac * 100;
+      const dashOff = (-off).toFixed(2);
+      off += len;
+      return `<circle class="gauge-seg gauge-seg--${safe(p.cls)}" data-hl="${safe(p.cls)}" cx="60" cy="60" r="50" ` +
+        `stroke-dasharray="${len.toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${dashOff}" transform="rotate(135 60 60)" ` +
+        `data-tip="${safe(p.label)}: ${safe(p.text)} (${fmt(pct, 1)}%)${p.tip ? " — " + safe(p.tip) : ""}"/>`;
+    }).join("");
+    const ticks = thList.filter((t) => typeof t.posPct === "number" && t.posPct >= 0 && t.posPct <= 100).map((t) => {
+      const ang = ((135 + 2.7 * t.posPct) * Math.PI) / 180;
+      const x1 = (60 + 43 * Math.cos(ang)).toFixed(1), y1 = (60 + 43 * Math.sin(ang)).toFixed(1);
+      const x2 = (60 + 57 * Math.cos(ang)).toFixed(1), y2 = (60 + 57 * Math.sin(ang)).toFixed(1);
+      const col = t.tone === "danger" ? "var(--st-danger)" : t.tone === "warn" ? "var(--st-warn)" : "var(--st-accent)";
+      return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}" stroke-width="2.2" stroke-linecap="round" data-tip="${safe(t.tip || t.label)}"/>`;
+    }).join("");
+    visual = `<div class="ctx-gauge"><svg class="st-gauge" viewBox="0 0 120 120" aria-hidden="true">` +
+      `<circle class="st-gauge__track" cx="60" cy="60" r="50" fill="none" stroke-width="10" stroke-linecap="round" ` +
+      `stroke-dasharray="${ARC.toFixed(2)} ${C.toFixed(2)}" transform="rotate(135 60 60)"/>${arcs}${ticks}</svg>` +
+      `<div class="ctx-gauge__label"><span class="ctx-gauge__pct">${safe(bigText)}</span><span class="muted">${safe(subText)}</span></div></div>`;
+  }
+  return visual + `<ul class="tier-list">${rows}</ul>` +
     (limitRows ? `<div class="tier-limits">${limitRows}</div>` : "") +
     (note ? `<div class="tier-list__note">${safe(note)}</div>` : "");
 }
 
-function renderDiskTier(total, parts, note, thresholds) {
+function renderDiskTier(total, parts, note) {
   const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
   const valid = total > 0 ? parts.filter((p) => p.val > 0) : [];
-  const C = 314.159, ARC = 235.619;
-  let off = 0;
-  const arcs = valid.map((p) => {
-    const key = p.cls;
-    const frac = Math.min(1, p.val / total);
-    const len = frac * ARC;
-    const pct = frac * 100;
-    const dashOff = (-off).toFixed(2);
-    off += len;
-    return `<circle class="gauge-seg gauge-seg--${safe(p.cls)}" data-hl="${safe(key)}" cx="60" cy="60" r="50" ` +
-      `stroke-dasharray="${len.toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${dashOff}" transform="rotate(135 60 60)" ` +
-      `data-tip="${safe(p.label)}: ${safe(p.text)} (${fmt(pct, 1)}%)${p.tip ? " — " + safe(p.tip) : ""}"/>`;
+  const segs = valid.map((p) => {
+    const pct = Math.min(100, (100 * p.val) / total);
+    return `<span class="mem-seg mem-seg--${safe(p.cls)}" data-hl="${safe(p.cls)}" style="width:${pct.toFixed(2)}%" data-tip="${safe(p.label)}: ${safe(p.text)} (${fmt(pct, 1)}%)${p.tip ? " — " + safe(p.tip) : ""}"></span>`;
   }).join("");
   const rows = valid.map((p) => {
-    const key = p.cls;
     const pct = (100 * p.val) / total;
     const tipAttr = p.tip ? ` data-tip="${safe(p.tip)}"` : "";
     const clsAttr = p.sep ? ` class="tier-list__sep"` : "";
-    return `<li${clsAttr} data-hl="${safe(key)}"${tipAttr}><span class="mem-dot mem-dot--${safe(p.cls)}"></span><span class="tier-list__name">${safe(p.label)}</span>` +
+    return `<li${clsAttr} data-hl="${safe(p.cls)}"${tipAttr}><span class="mem-dot mem-dot--${safe(p.cls)}"></span><span class="tier-list__name">${safe(p.label)}</span>` +
       `<span class="tier-list__val">${safe(p.text)}</span><span class="tier-list__pct">${pct < 1 && pct > 0 ? "<1" : fmt(pct, 0)}%</span></li>`;
   }).join("");
   const bigStr = typeof fmtBytes === "function" ? fmtBytes(total) : `${gb(total)} GB`;
-  return `<div class="disk-grid"><div class="ctx-gauge"><svg class="st-gauge" viewBox="0 0 120 120" aria-hidden="true">` +
-    `<circle class="st-gauge__track" cx="60" cy="60" r="50" fill="none" stroke-width="10" stroke-linecap="round" ` +
-    `stroke-dasharray="${ARC.toFixed(2)} ${C.toFixed(2)}" transform="rotate(135 60 60)"/>${arcs}</svg>` +
-    `<div class="ctx-gauge__label"><span class="ctx-gauge__pct">${safe(bigStr)}</span><span class="muted">static files</span></div></div>` +
-    `<div><ul class="tier-list">${rows}</ul>${note ? `<div class="tier-list__note">${safe(note)}</div>` : ""}</div></div>`;
+  return `<div class="disk-grid"><div class="mem-bar-head"><strong>${safe(bigStr)}</strong><span>static model files</span></div>` +
+    `<div class="mem-stack-wrap"><div class="mem-stack">${segs}</div></div>` +
+    `<ul class="tier-list">${rows}</ul>${note ? `<div class="tier-list__note">${safe(note)}</div>` : ""}</div>`;
 }
 
 let activeHlKey = null;
