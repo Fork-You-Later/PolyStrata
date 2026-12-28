@@ -1034,7 +1034,7 @@ function renderGaugeTier(bigText, subText, total, parts, note, thresholds) {
     visual = `<div class="mem-bar-head"><strong>${safe(bigText)}</strong><span>${safe(subText)}</span></div>` +
       `<div class="mem-stack-wrap"><div class="mem-stack">${segs}</div>${ticks}</div>`;
   } else if (mode === "grid") {
-    const N = 100;
+    const N = 256;
     const raw = valid.map((p) => (p.val / total) * N);
     const counts = raw.map((x) => Math.floor(x));
     let rem = N - counts.reduce((a, b) => a + b, 0);
