@@ -1550,19 +1550,11 @@ function renderMemoryBreakdown(mb, engineInfo) {
   }
   if (tiersEl) tiersEl.innerHTML = legacyCols.join("");
 
-  // 4. Dynamic Storage — all changing runtime stores (GPU VRAM, System RAM, Conv RAM, Conv NVMe)
+  // 4. Caches & Dynamic NVMe column inside the unified Dynamic Storage card (no duplicate VRAM/RAM bars)
   const dynCard = $("dyn-card"), dynEl = $("mem-dyn"), dynSum = $("dyn-sum");
   if (dynEl) {
     const dynItems = [];
     const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
-    if (v.gpu_total_bytes > 0) {
-      const pct = Math.min(100, (100 * (v.gpu_used_bytes || 0)) / v.gpu_total_bytes);
-      dynItems.push({hl: "experts", cls: "experts", label: "GPU VRAM (active)", val: `${gb(v.gpu_used_bytes || 0)} / ${gb(v.gpu_total_bytes, 0)} GB`, pct, tone: pct > 95 ? "danger" : pct > 88 ? "warn" : ""});
-    }
-    if (r.system_total_bytes > 0) {
-      const pct = Math.min(100, (100 * (r.system_used_bytes || 0)) / r.system_total_bytes);
-      dynItems.push({hl: "sys", cls: "sys", label: "System RAM (active)", val: `${gb(r.system_used_bytes || 0)} / ${gb(r.system_total_bytes, 0)} GB`, pct, tone: pct > 92 ? "danger" : ""});
-    }
     if (r.conversation_cache_budget_bytes > 0) {
       const ccU = Math.max(0, r.conversation_cache_bytes || 0);
       const pct = Math.min(100, (100 * ccU) / r.conversation_cache_budget_bytes);
@@ -1572,22 +1564,23 @@ function renderMemoryBreakdown(mb, engineInfo) {
       const pct = diskQuota > 0 ? Math.min(100, (100 * convUsed) / diskQuota) : 100;
       dynItems.push({hl: "conv", cls: "conv", label: "Conv cache (NVMe)", val: diskQuota > 0 ? `${fmtB(convUsed)} / ${fmtB(diskQuota)}` : fmtB(convUsed), pct, tone: pct >= 98 ? "danger" : pct >= 85 ? "warn" : ""});
     }
+    if (r.ram_host_kv_bytes > 0) {
+      const kvRef = Math.max(r.ram_host_kv_bytes, (v.kv_mapped_bytes || 0) + r.ram_host_kv_bytes);
+      dynItems.push({hl: "kv", cls: "kv", label: "Host KV cache (RAM)", val: fmtB(r.ram_host_kv_bytes), pct: Math.min(100, (100 * r.ram_host_kv_bytes) / kvRef), tone: ""});
+    }
     const io = mb.io || {};
     const dMeta = [];
+    if (d.conv_cache_files != null && d.conv_cache_files > 0) dMeta.push(`<span><strong>Parked files:</strong> ${fmt(d.conv_cache_files)}</span>`);
     if (io.read_bytes_total != null) dMeta.push(`<span><strong>Session read:</strong> ${safe(fmtB(io.read_bytes_total))}${io.read_bytes_per_s != null ? ` (${safe(fmtB(io.read_bytes_per_s))}/s)` : ""}</span>`);
     if (io.write_bytes_total != null && io.write_bytes_total > 0) dMeta.push(`<span><strong>Write:</strong> ${safe(fmtB(io.write_bytes_total))}${io.write_bytes_per_s != null ? ` (${safe(fmtB(io.write_bytes_per_s))}/s)` : ""}</span>`);
-    if (d.conv_cache_files != null && d.conv_cache_files > 0) dMeta.push(`<span><strong>Parked files:</strong> ${fmt(d.conv_cache_files)}</span>`);
-    if (dynItems.length || dMeta.length) {
-      if (dynCard) dynCard.hidden = false;
-      if (dynSum) dynSum.textContent = "Live runtime allocations & caches";
-      dynEl.innerHTML = `<div class="dyn-grid">` + dynItems.map((it) =>
-        `<div class="dyn-item" data-hl="${safe(it.hl)}"><div class="dyn-item__head"><span class="dyn-item__label"><span class="mem-dot mem-dot--${safe(it.cls)}"></span>${safe(it.label)}</span>` +
-        `<span class="dyn-item__val">${safe(it.val)}</span></div>` +
-        `<div class="st-progress"${it.tone ? ` data-tone="${it.tone}"` : ""}><div class="st-progress__bar" style="width:${it.pct.toFixed(1)}%"></div></div></div>`
-      ).join("") + `</div>` + (dMeta.length ? `<div class="dyn-meta">${dMeta.join("")}</div>` : "");
-    } else if (dynCard) {
-      dynCard.hidden = true;
-    }
+    if (r.standby_bytes != null && r.standby_bytes > 0) dMeta.push(`<span><strong>OS Standby:</strong> ${safe(fmtB(r.standby_bytes))} warm</span>`);
+    if (dynCard) dynCard.hidden = false;
+    if (dynSum) dynSum.textContent = "GPU VRAM · System RAM · Caches & Dynamic NVMe";
+    dynEl.innerHTML = (dynItems.length ? `<div class="dyn-grid">` + dynItems.map((it) =>
+      `<div class="dyn-item" data-hl="${safe(it.hl)}"><div class="dyn-item__head"><span class="dyn-item__label"><span class="mem-dot mem-dot--${safe(it.cls)}"></span>${safe(it.label)}</span>` +
+      `<span class="dyn-item__val">${safe(it.val)}</span></div>` +
+      `<div class="st-progress"${it.tone ? ` data-tone="${it.tone}"` : ""}><div class="st-progress__bar" style="width:${it.pct.toFixed(1)}%"></div></div></div>`
+    ).join("") + `</div>` : `<p class="muted small">No dynamic caches configured.</p>`) + (dMeta.length ? `<div class="dyn-meta">${dMeta.join("")}</div>` : "");
   }
 
   const expEl = $("mem-experts");

@@ -98,7 +98,7 @@
         <!-- filled by app.js: Speed, GPU load, VRAM, GPU temp, Power, PCIe, CPU, Disk read -->
       </div>
 
-      <div class="gauge-row">
+      <div class="top-pair">
         <div class="st-card ctx-card hl-scope" id="ctx-card">
           <span class="card-title">Context fill</span>
           <div class="ctx-gauge">
@@ -137,17 +137,36 @@
           </div>
         </div>
 
-        <div class="st-card gauge-card hl-scope" id="vram-card" hidden>
-          <div class="req-head"><span class="card-title">GPU VRAM</span><span class="st-badge st-badge--generating" id="mem-exact-badge" hidden>Exact</span></div>
-          <div id="mem-vram-gauge"></div>
+        <div class="st-card disk-card hl-scope" id="disk-card" hidden>
+          <div class="req-head"><span class="card-title">NVMe Disk <span class="muted small">(static files)</span></span><span class="muted small" id="disk-sum"></span></div>
+          <div id="mem-disk"></div>
         </div>
+      </div>
 
-        <div class="st-card gauge-card hl-scope" id="ram-card" hidden>
-          <div class="req-head"><span class="card-title">System RAM</span></div>
-          <div id="mem-ram-gauge"></div>
-          <div class="gauge-foot" id="swap-foot">
-            <div class="bar-row" id="swap-row" hidden><span>System Swap</span><span class="muted" id="swap-text">&ndash;</span></div>
-            <div class="st-progress" id="swap-progress" hidden><div class="st-progress__bar" id="swap-bar" style="width:0%"></div></div>
+      <div class="st-card dyn-card" id="dyn-card" hidden>
+        <div class="req-head">
+          <div class="req-head-left">
+            <span class="card-title">Dynamic Storage</span>
+            <span class="st-badge st-badge--generating" id="mem-exact-badge" hidden>Exact</span>
+          </div>
+          <span class="muted small" id="dyn-sum"></span>
+        </div>
+        <div class="dyn-tier-grid">
+          <div class="dyn-col hl-scope gauge-card" id="vram-card" hidden>
+            <div class="dyn-col__title">GPU VRAM</div>
+            <div id="mem-vram-gauge"></div>
+          </div>
+          <div class="dyn-col hl-scope gauge-card" id="ram-card" hidden>
+            <div class="dyn-col__title">System RAM</div>
+            <div id="mem-ram-gauge"></div>
+            <div class="gauge-foot" id="swap-foot">
+              <div class="bar-row" id="swap-row" hidden><span>System Swap</span><span class="muted" id="swap-text">&ndash;</span></div>
+              <div class="st-progress" id="swap-progress" hidden><div class="st-progress__bar" id="swap-bar" style="width:0%"></div></div>
+            </div>
+          </div>
+          <div class="dyn-col hl-scope" id="cache-col">
+            <div class="dyn-col__title">Caches &amp; Dynamic NVMe</div>
+            <div id="mem-dyn"></div>
           </div>
         </div>
       </div>
@@ -161,16 +180,6 @@
         </div>
         <div class="expert-strip" id="mem-experts" hidden></div>
         <div class="mem-matrix" id="mem-matrix" hidden></div>
-      </div>
-
-      <div class="st-card disk-card hl-scope" id="disk-card" hidden>
-        <div class="req-head"><span class="card-title">NVMe Disk <span class="muted small">(static files)</span></span><span class="muted small" id="disk-sum"></span></div>
-        <div id="mem-disk"></div>
-      </div>
-
-      <div class="st-card dyn-card hl-scope" id="dyn-card" hidden>
-        <div class="req-head"><span class="card-title">Dynamic Storage</span><span class="muted small" id="dyn-sum"></span></div>
-        <div id="mem-dyn"></div>
       </div>
 
       <div class="st-card ops-card" id="ops-card" hidden>
