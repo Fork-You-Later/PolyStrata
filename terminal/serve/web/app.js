@@ -2563,13 +2563,16 @@ $("lang").onchange = async () => {
   tip.setAttribute("role", "tooltip");
   tip.dataset.open = "false";
   document.body.appendChild(tip);
-  let active = null;
+  let active = null, hideTimer = null;
+  const clearHide = () => { if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; } };
   const place = (target) => {
     const text = target && target.getAttribute("data-tip");
     if (!text) { hide(); return; }
+    clearHide();
     tip.textContent = text;
     tip.dataset.open = "true";
     const r = target.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) return;
     const tw = tip.offsetWidth, th = tip.offsetHeight;
     const pad = 8;
     const ccCard = target.closest && target.closest("#cc-card");
@@ -2592,19 +2595,33 @@ $("lang").onchange = async () => {
     tip.style.left = `${Math.round(left)}px`;
     tip.style.top = `${Math.round(top)}px`;
   };
-  const hide = () => { active = null; tip.dataset.open = "false"; };
-  document.addEventListener("mouseover", (e) => {
+  const hide = () => { clearHide(); active = null; tip.dataset.open = "false"; };
+  const scheduleHide = () => {
+    clearHide();
+    hideTimer = setTimeout(() => {
+      if (active && document.contains(active) && active.matches && active.matches(":hover")) return;
+      hide();
+    }, 150);
+  };
+  document.addEventListener("pointerover", (e) => {
     const t = e.target.closest && e.target.closest("[data-tip]");
-    if (t === active) return;
+    if (!t) { scheduleHide(); return; }
+    clearHide();
+    if (t === active && tip.dataset.open === "true") return;
     active = t;
-    if (t) place(t); else hide();
+    place(t);
+  });
+  document.addEventListener("pointerout", (e) => {
+    const to = e.relatedTarget;
+    if (to && to.closest && to.closest("[data-tip]")) return;
+    scheduleHide();
   });
   document.addEventListener("focusin", (e) => {
     const t = e.target.closest && e.target.closest("[data-tip]");
     if (t) { active = t; place(t); }
   });
   document.addEventListener("focusout", hide);
-  document.addEventListener("scroll", hide, true);
+  window.addEventListener("scroll", hide, {passive: true});
   window.addEventListener("resize", hide);
 })();
 
