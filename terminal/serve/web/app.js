@@ -499,18 +499,18 @@ function renderConvCache(c) {
     ["Parked / restored", c.enabled ? `${fmt(c.parks)} / ${fmt(c.restores)}${c.evictions ? ` · ${fmt(c.evictions)} evicted` : ""}` : null],
     ["Last switch", c.enabled ? event : null],
   ]);
-  const kvMeta = $("cc-kv-meta");
-  if (kvMeta) {
+  const kvPill = $("ctx-kv-pill");
+  if (kvPill) {
     const mb = lastMetrics && lastMetrics.memory_breakdown;
-    const v = (mb && mb.vram) || {};
-    const parts = [];
-    if (v.kv_quant) parts.push(`KV: ${v.kv_quant}`);
-    if (v.max_context) parts.push(`max ${fmt(v.max_context)} tok`);
-    kvMeta.textContent = parts.join(" · ");
+    const kvQ = mb && mb.vram && mb.vram.kv_quant;
+    kvPill.hidden = !kvQ;
+    kvPill.textContent = kvQ ? `KV: ${kvQ}` : "";
   }
-  $("cc-note").textContent = c.enabled
-    ? "A request that continues a parked conversation gets its state back instead of reading it again; the oldest goes when the slots or the memory are full."
-    : "The engine keeps the last conversation's state, so a follow-up reads only what is new. To keep several conversations (agents taking turns), add \"--conversation-cache-mib\", \"8192\" to the run config's args (docs/DETAILS.md).";
+  const ccNoteEl = $("cc-note");
+  if (ccNoteEl) {
+    ccNoteEl.textContent = "";
+    ccNoteEl.hidden = true;
+  }
 }
 
 function renderTotals(t) {
@@ -2572,14 +2572,17 @@ $("lang").onchange = async () => {
     const r = target.getBoundingClientRect();
     const tw = tip.offsetWidth, th = tip.offsetHeight;
     const pad = 8;
-    const inGaugeCard = target.closest && target.closest(".gauge-card, .ctx-card, .disk-card");
-    const anchorEl = inGaugeCard ? (inGaugeCard.querySelector(".ctx-gauge, .mem-stack, .mem-waffle") || target) : target;
+    const ccCard = target.closest && target.closest("#cc-card");
+    const inGaugeCard = !ccCard && (target.closest && target.closest(".gauge-card, .ctx-card, .disk-card"));
+    const anchorEl = ccCard
+      ? (ccCard.querySelector(".mem-stack") || target)
+      : (inGaugeCard ? (inGaugeCard.querySelector(".ctx-gauge, .mem-stack, .mem-waffle") || target) : target);
     const ar = anchorEl.getBoundingClientRect();
     let left = ar.left + ar.width / 2 - tw / 2;
     left = Math.max(pad, Math.min(window.innerWidth - tw - pad, left));
     let top;
-    if (inGaugeCard) {
-      // Anchor tooltip just above the ring/bar itself so it never covers the circle or dances across legend rows.
+    if (ccCard || inGaugeCard) {
+      // Anchor tooltip just above the card's own bar/ring/grid so it never jumps to another widget.
       top = ar.top - th - 6;
       if (top < pad) top = Math.min(window.innerHeight - th - pad, ar.bottom + 8);
     } else {
