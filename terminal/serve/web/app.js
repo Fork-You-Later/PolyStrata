@@ -707,7 +707,7 @@ function renderContextSlots(live, eng) {
   const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
   const slots = Array.isArray(live && live.slots) ? live.slots.slice(0, 4) : [];
   const active = slots.filter((s) => s && s.state && s.state !== "idle");
-  const isMulti = active.length >= 2;
+  const isMulti = slots.length >= 2;
   if (card && card.classList) card.classList.toggle("is-multi", isMulti);
   if (!isMulti) {
     wrap.hidden = true;
@@ -726,6 +726,13 @@ function renderContextSlots(live, eng) {
   const useBar = mode === "bar" || autoBar;
   const headText = `${active.length} / ${shown.length} active${waiting > 0 ? ` · ${waiting} waiting` : ""}${autoBar && mode === "arc" ? " · bars (narrow)" : ""}`;
   const stateLabel = (st) => st === "reading" ? "Reading" : st === "paused" ? "Paused" : (st === "decoding" || st === "generating") ? "Generating" : "Idle";
+  const stateText = (s, p) => {
+    const st = s.state || "idle";
+    if (st === "reading") return `Reading ${kfmt(p.read)}`;
+    if (st === "decoding" || st === "generating") return `Generating ${kfmt(p.answer)}`;
+    if (st === "paused") return `Paused ${kfmt(p.used)}`;
+    return p.cached ? `${kfmt(p.cached)} held` : "Idle";
+  };
   const segW = (v, p) => ctx > 0 && v > 0 ? `${(v * p.scale / ctx * 100).toFixed(2)}%` : "0%";
   const ARC = 235.6;
   const items = shown.map((s) => {
@@ -733,6 +740,7 @@ function renderContextSlots(live, eng) {
     const label = s.replica != null ? `R${s.replica}·S${s.slot}` : `Slot ${s.slot}`;
     const st = s.state || "idle";
     const pctStr = p.pct == null ? "–" : `${p.pct}%`;
+    const stTxt = stateText(s, p);
     const speed = s.tok_s != null ? ` · ${fmt(s.tok_s)} tok/s` : "";
     const elapsed = s.elapsed_s != null ? ` · ${s.elapsed_s.toFixed(1)}s` : "";
     const tip = p.isActive
@@ -752,11 +760,11 @@ function renderContextSlots(live, eng) {
         `<circle class="st-gauge__track" cx="60" cy="60" r="50" fill="none" stroke-width="11" stroke-linecap="round" stroke-dasharray="235.6 314.2" transform="rotate(135 60 60)"/>` +
         `${segs}</svg>` +
         `<div class="ctx-mini-gauge__label"><span class="ctx-mini-gauge__pct"${toneAttr}>${p.isActive ? safe(pctStr) : "–"}</span><span class="ctx-mini-gauge__sub">${safe(label)}</span></div></div>` +
-        `<div class="ctx-mini-slot__meta"><span class="ctx-slot__state ctx-slot__state--${safe(st)}">${stateLabel(st)}</span></div></div>`;
+        `<div class="ctx-mini-slot__meta"><span class="ctx-slot__state ctx-slot__state--${safe(st)}">${safe(stTxt)}</span></div></div>`;
     }
     const valStr = p.isActive ? (ctx ? pctStr : kfmt(p.used)) : (p.cached ? `${kfmt(p.cached)} held` : "empty");
     return `<div class="ctx-slot">` +
-      `<div class="ctx-slot__meta"><span class="ctx-slot__name"><span>${safe(label)}</span><span class="ctx-slot__state ctx-slot__state--${safe(st)}">${stateLabel(st)}</span></span>` +
+      `<div class="ctx-slot__meta"><span class="ctx-slot__name"><span>${safe(label)}</span><span class="ctx-slot__state ctx-slot__state--${safe(st)}">${safe(stTxt)}</span></span>` +
       `<span class="ctx-slot__val"${toneAttr}>${safe(valStr)}</span></div>` +
       `<div class="ctx-slot__bar" data-tip="${safe(tip)}">` +
       `<span class="ctx-slot__seg ctx-slot__seg--cached" data-hl="cached" style="width:${segW(p.cached, p)}"></span>` +
@@ -1270,6 +1278,7 @@ function applyActiveHighlight() {
   const activate = (el) => {
     const target = el && el.closest ? el.closest(".hl-scope [data-hl]") : null;
     if (!target) {
+      if (el && el.closest && el.closest(".mem-waffle")) return;
       if (activeHlKey) { activeHlKey = null; applyActiveHighlight(); }
       return;
     }
@@ -1283,10 +1292,9 @@ function applyActiveHighlight() {
   document.addEventListener("pointerleave", (e) => {
     if (!activeHlKey) return;
     const to = e.relatedTarget;
-    if (!to || !to.closest || !to.closest(".hl-scope [data-hl]")) {
-      activeHlKey = null;
-      applyActiveHighlight();
-    }
+    if (to && to.closest && (to.closest(".hl-scope [data-hl]") || to.closest(".mem-waffle"))) return;
+    activeHlKey = null;
+    applyActiveHighlight();
   }, true);
   document.addEventListener("focusout", () => {
     activeHlKey = null;

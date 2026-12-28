@@ -99,17 +99,18 @@
       </div>
 
       <div class="top-pair">
-        <div class="st-card ctx-card hl-scope" id="ctx-card">
+        <div class="st-card ctx-card" id="ctx-card">
           <div class="req-head">
             <span class="card-title">Context fill</span>
             <span class="ctx-head-right">
               <span class="st-badge" id="ctx-kv-pill" hidden></span>
-              <select class="st-select mem-view-select" id="ctx-view-mode" aria-label="Context fill display style">
+              <select class="st-input mem-view-select" id="ctx-view-mode" aria-label="Context fill display style" title="Switch Context fill visualization style">
                 <option value="arc">Arc gauge</option>
                 <option value="bar">Horizontal bar</option>
               </select>
             </span>
           </div>
+          <div class="ctx-main hl-scope" id="ctx-main">
           <div class="ctx-gauge" id="ctx-gauge">
             <svg class="st-gauge" viewBox="0 0 120 120" aria-hidden="true">
               <circle class="st-gauge__track" cx="60" cy="60" r="50" fill="none" stroke-width="10" stroke-linecap="round"
@@ -133,6 +134,7 @@
           </ul>
           <p class="small muted ctx-note" id="ctx-note" hidden>Waiting in the queue</p>
           <div class="ctx-slots" id="ctx-slots" hidden></div>
+          </div>
           <div class="ctx-cc" id="cc-card">
             <div class="ctx-cc__head"><span class="ctx-cc__title" data-tip="A request that continues a parked conversation gets its state back instead of reading it again; the oldest goes when the slots or the memory are full.">Conversation cache</span><span class="muted small" id="cc-sum"></span></div>
             <div id="cc-combined-gauge"></div>

@@ -108,9 +108,12 @@ process.stdout.write(JSON.stringify({cached: seg('cached'), read: seg('read'), a
             + """
 const out = {};
 $("ctx-slots").clientWidth = 420;
-renderContextSlots({parallel: 2, waiting: 0, slots: [{slot: 0, state: "idle", held_tokens: 10}, {slot: 1, state: "decoding", prompt_tokens: 100, reused: 40, generated: 10}]}, {max_context: 1000});
-out.oneHidden = els["ctx-slots"].hidden;
-out.oneMulti = els["ctx-card"].classList.set.has("is-multi");
+renderContextSlots({parallel: 1, waiting: 0, slots: [{slot: 0, state: "decoding", prompt_tokens: 100, reused: 40, generated: 10}]}, {max_context: 1000});
+out.soloHidden = els["ctx-slots"].hidden;
+out.soloMulti = els["ctx-card"].classList.set.has("is-multi");
+renderContextSlots({parallel: 2, waiting: 0, slots: [{slot: 0, state: "idle", held_tokens: 10}, {slot: 1, state: "idle", held_tokens: 0}]}, {max_context: 1000});
+out.idleTwoHidden = els["ctx-slots"].hidden;
+out.idleTwoMulti = els["ctx-card"].classList.set.has("is-multi");
 const fourSlots = [
   {slot: 0, state: "reading", prompt_tokens: 600, prompt_read: 400, reused: 200, generated: 0, elapsed_s: 1.2, tok_s: null},
   {slot: 1, state: "decoding", prompt_tokens: 500, reused: 300, generated: 100, elapsed_s: 3.4, tok_s: 28.5},
@@ -137,14 +140,18 @@ process.stdout.write(JSON.stringify(out));
             path.write_text(script, encoding="utf-8")
             res = subprocess.run([NODE, str(path)], capture_output=True, text=True, encoding="utf-8", timeout=60, check=True)
         got = json.loads(res.stdout)
-        self.assertTrue(got["oneHidden"])
-        self.assertFalse(got["oneMulti"])
+        self.assertTrue(got["soloHidden"])
+        self.assertFalse(got["soloMulti"])
+        self.assertFalse(got["idleTwoHidden"])
+        self.assertTrue(got["idleTwoMulti"])
         self.assertFalse(got["twoHidden"])
         self.assertTrue(got["twoMulti"])
         self.assertTrue(got["readLit"])
         self.assertTrue(got["ansLit"])
         self.assertIn("ctx-slots-grid", got["arcHtml"])
         self.assertIn("3 / 4 active · 1 waiting", got["arcHtml"])
+        self.assertIn("Reading 200", got["arcHtml"])
+        self.assertIn("Generating 100", got["arcHtml"])
         self.assertIn("Slot 0", got["arcHtml"])
         self.assertIn("Slot 1", got["arcHtml"])
         self.assertIn("120 held", got["arcHtml"])
