@@ -410,6 +410,77 @@ console.log(JSON.stringify({{ tiers: els["mem-tiers"].innerHTML, exp: els["mem-e
             memory_breakdown.process_rss_bytes = orig_rss
             memory_breakdown.engine_process_vram_bytes = orig_vram
 
+    def test_engine_io_snapshot_and_standby_cache(self):
+        class _FakeIO:
+            def __init__(self, rb, wb):
+                self.read_bytes = rb
+                self.write_bytes = wb
+
+        class _FakeProcObj:
+            pid = 99991
+
+        import sys
+        import types
+        fake_psutil = types.SimpleNamespace(
+            Process=lambda _pid: types.SimpleNamespace(io_counters=lambda: _FakeIO(self._rb, self._wb))
+        )
+        orig_psutil = sys.modules.get("psutil")
+        sys.modules["psutil"] = fake_psutil
+        try:
+            self._rb, self._wb = 100 * MIB, 10 * MIB
+            s1 = memory_breakdown.engine_io_snapshot(_FakeProcObj(), now=100.0)
+            self.assertEqual(s1["read_bytes_total"], 100 * MIB)
+            self.assertIsNone(s1["read_bytes_per_s"])
+            self._rb, self._wb = 110 * MIB, 12 * MIB
+            s2 = memory_breakdown.engine_io_snapshot(_FakeProcObj(), now=102.0)
+            self.assertEqual(s2["read_bytes_per_s"], 5 * MIB)
+            self.assertEqual(s2["write_bytes_per_s"], 1 * MIB)
+        finally:
+            if orig_psutil is None:
+                sys.modules.pop("psutil", None)
+            else:
+                sys.modules["psutil"] = orig_psutil
+
+    @unittest.skipIf(NODE is None, "node not installed")
+    def test_ui_placement_matrix_and_dense_hiding(self):
+        app_js = (WEB / "app.js").read_text(encoding="utf-8")
+        src = "\n".join([
+            function_source(app_js, "fmtBytes"),
+            function_source(app_js, "renderPlacementMatrix"),
+        ])
+        script = f"""
+const els = {{}};
+const $ = (id) => (els[id] ||= {{ hidden: false, textContent: "", innerHTML: "" }});
+const fmt = (n, d = 0) => Number(n).toFixed(d);
+const gb = (b, d = 1) => (b / 1073741824).toFixed(d);
+{src}
+renderPlacementMatrix({{
+  vram: {{ expert_cache_bytes: 7 * 1073741824, dense_weights_bytes: 2 * 1073741824, mtp_dense_bytes: 148 * 1048576, kv_mapped_bytes: 66 * 1048576, kv_quant: "nvfp4", max_context: 262144 }},
+  ram: {{ ram_mirror_covers_experts: true, ram_pinned_bytes: 6 * 1073741824, ram_host_kv_bytes: 148 * 1048576, ple_mode: "mmap", vision_device: "cpu", vision_alive: false, standby_bytes: 23 * 1073741824 }},
+  experts: {{ vram: 6681, total: 10496, offloaded: 3815, cpu_threads: 6 }},
+  disk: {{ items: [{{ key: "model", bytes: 14 * 1073741824 }}, {{ key: "ple", bytes: 10 * 1073741824 }}, {{ key: "mmproj", bytes: 586 * 1048576 }}], conv_cache_used_bytes: 3 * 1073741824, conv_cache_quota_bytes: 4 * 1073741824, conv_cache_files: 3 }},
+  io: {{ read_bytes_total: 12 * 1073741824, write_bytes_total: 0, read_bytes_per_s: 5 * 1048576, write_bytes_per_s: 0 }},
+}}, {{ host_kv_block_cache: {{ calls: 120, missed: 4 }}, ple_table: {{ rows_asked: 100, row_cache_hits: 90, ssd_reads: 10, collect_wait_ms: 2.5 }} }});
+const full = els["mem-matrix"].innerHTML;
+renderPlacementMatrix({{
+  vram: {{ dense_weights_bytes: 4 * 1073741824, kv_mapped_bytes: 128 * 1048576, kv_quant: "f16" }},
+  ram: {{ ple_mode: "embedded", vision_alive: false }},
+  experts: {{ total: 0 }},
+  disk: {{ items: [{{ key: "model", bytes: 4 * 1073741824 }}] }},
+}}, {{}});
+console.log(JSON.stringify({{ full, dense: els["mem-matrix"].innerHTML }}));
+"""
+        out = subprocess.check_output([NODE, "-e", script], text=True)
+        data = json.loads(out)
+        for token in ("Experts", "Dense &amp; MTP", "KV cache (nvfp4)", "PLE / Engram", "Vision (mmproj)", "Conv cache", "OS Standby", "Engine disk read"):
+            self.assertIn(token, data["full"])
+        self.assertIn("90.0% row hit", data["full"])
+        self.assertIn("120 calls, 4 miss", data["full"])
+        self.assertNotIn("Experts", data["dense"])
+        self.assertNotIn("PLE / Engram", data["dense"])
+        self.assertNotIn("Vision (mmproj)", data["dense"])
+        self.assertIn("Dense weights", data["dense"])
+
     @unittest.skipIf(NODE is None, "node not installed")
     def test_ui_phase4_profile_and_whisker(self):
         app_js = (WEB / "app.js").read_text(encoding="utf-8")

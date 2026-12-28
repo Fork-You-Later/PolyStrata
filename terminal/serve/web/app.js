@@ -463,7 +463,7 @@ function render(m) {
   if (!modelOp && !localLoad && live.queued > 0) setPill("queued", tr("pill.queued", "{n} queued", {n: live.queued}));
   if (tab === "monitor") renderMonitor(live, hw, st, eng, h, last, m.requests || [], m.totals, m.requests_kept, m.bottleneck);
   if (tab === "monitor") renderConvCache(m.conversation_cache);
-  if (tab === "monitor") renderMemoryBreakdown(m.memory_breakdown);
+  if (tab === "monitor") renderMemoryBreakdown(m.memory_breakdown, m.engine);
   if (tab === "monitor") renderItl(m.itl);
   if (tab === "about") renderAbout(eng, hw, st);
 }
@@ -1131,7 +1131,7 @@ function renderWhiskerChart() {
   }).join("") + `</div>`;
 }
 
-function renderMemoryBreakdown(mb) {
+function renderMemoryBreakdown(mb, engineInfo) {
   const card = $("mem-card");
   if (!card) return;
   card.hidden = !mb;
@@ -1277,9 +1277,19 @@ function renderMemoryBreakdown(mb) {
       rParts.push(
         {label: "Vision encoder", val: visB, text: fmtB(visB), cls: "vision", tip: "Resident RAM used by the separate strata-vision (mmproj) process."},
         {label: "Conv cache (RAM)", val: ccB, text: fmtB(ccB), cls: "conv", tip: "RAM held by parked conversation states (--conversation-cache-mib)."},
-        {label: "OS & other apps", val: sysB, text: fmtB(sysB), cls: "sys", tip: "Windows/OS, browsers, and other running processes (active resident RAM; untouched mmapped PLE pages stay in OS standby / Free)."},
-        {label: "Free", val: freeB, text: fmtB(freeB), cls: "free", tip: "Unallocated physical RAM.", sep: true},
+        {label: "OS & other apps", val: sysB, text: fmtB(sysB), cls: "sys", tip: "Windows/OS, browsers, and other running processes (active resident RAM; untouched mmapped PLE pages stay in OS Standby)."},
       );
+      if (r.standby_bytes != null && r.standby_bytes > 0 && freeB > 0) {
+        const standbyShown = Math.min(freeB, Math.max(0, r.standby_bytes));
+        const zeroShown = Math.max(0, freeB - standbyShown);
+        const modNote = r.modified_bytes ? ` · ${fmtB(r.modified_bytes)} modified` : "";
+        rParts.push(
+          {label: "OS Standby (file cache)", val: standbyShown, text: fmtB(r.standby_bytes), cls: "standby", tip: `Reclaimable file cache holding warm GGUF/PLE/OS pages (counts as available RAM${modNote}).`, sep: true},
+          {label: "Free (zeroed)", val: zeroShown, text: fmtB(r.free_zero_bytes != null ? r.free_zero_bytes : zeroShown), cls: "free", tip: "Truly empty, zeroed physical RAM ready for immediate allocation."},
+        );
+      } else {
+        rParts.push({label: "Free", val: freeB, text: fmtB(freeB), cls: "free", tip: "Unallocated physical RAM.", sep: true});
+      }
       cols.push(renderTierCol("System RAM", `${gb(r.system_used_bytes || 0)}<small>/ ${gb(r.system_total_bytes, 0)} GB</small>`, r.system_total_bytes, rParts, rNote));
     }
     // 3. NVMe Disk — single source of truth (duplicate bottom table removed)
@@ -1334,7 +1344,124 @@ function renderMemoryBreakdown(mb) {
     }
   }
 
+  if (typeof renderPlacementMatrix === "function") renderPlacementMatrix(mb, engineInfo);
   if (typeof renderProfile === "function") renderProfile(mb.profile);
+}
+
+function renderPlacementMatrix(mb, engineInfo) {
+  const el = $("mem-matrix");
+  if (!el) return;
+  const v = mb.vram || {}, r = mb.ram || {}, d = mb.disk || {}, ex = mb.experts || {}, io = mb.io || {};
+  const eng = engineInfo && typeof engineInfo === "object" ? engineInfo : {};
+  const safe = (s) => (typeof esc === "function" ? esc(s) : String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])));
+  const fmtB = typeof fmtBytes === "function" ? fmtBytes : (b) => `${gb(b)} GB`;
+  const diskByKey = {};
+  for (const it of (Array.isArray(d.items) ? d.items : [])) {
+    if (it && it.key && it.bytes > 0) diskByKey[it.key] = (diskByKey[it.key] || 0) + it.bytes;
+  }
+
+  const rows = [];
+  // 1. MoE experts (auto-hidden on dense models)
+  if (ex.total > 0 && ex.vram != null) {
+    const off = Math.max(0, ex.offloaded != null ? ex.offloaded : (ex.total - ex.vram));
+    const pctGpu = ((100 * ex.vram) / ex.total).toFixed(0);
+    const vramTxt = v.expert_cache_bytes > 0 ? `${fmtB(v.expert_cache_bytes)} (${fmt(ex.vram)} · ${pctGpu}%)` : `${fmt(ex.vram)} (${pctGpu}%)`;
+    const ramTxt = r.ram_mirror_covers_experts && r.ram_pinned_bytes > 0
+      ? `${fmtB(r.ram_pinned_bytes)} pinned mirror (${fmt(off)} on CPU)`
+      : (r.ram_experts_bytes > 0 ? `${fmtB(r.ram_experts_bytes)} (${fmt(off)} on CPU)` : (off > 0 ? `${fmt(off)} on CPU` : "–"));
+    const diskTxt = diskByKey.model ? `in ${fmtB(diskByKey.model)} GGUF` : "–";
+    rows.push({comp: "Experts", vram: vramTxt, ram: ramTxt, disk: diskTxt, note: ex.cpu_threads ? `${fmt(ex.cpu_threads)} CPU threads` : ""});
+  }
+  // 2. Dense & MTP weights
+  if (v.dense_weights_bytes > 0 || v.mtp_dense_bytes > 0) {
+    const parts = [];
+    if (v.dense_weights_bytes > 0) parts.push(`${fmtB(v.dense_weights_bytes)} dense`);
+    if (v.mtp_dense_bytes > 0) parts.push(`${fmtB(v.mtp_dense_bytes)} MTP`);
+    rows.push({comp: v.mtp_dense_bytes > 0 ? "Dense & MTP" : "Dense weights", vram: parts.join(" + "), ram: "–", disk: diskByKey.model ? `in ${fmtB(diskByKey.model)} GGUF` : "–", note: ""});
+  }
+  // 3. KV cache
+  if (v.kv_mapped_bytes > 0 || r.ram_host_kv_bytes > 0) {
+    const hk = eng.host_kv_block_cache;
+    const hkStat = hk && hk.calls > 0
+      ? ` · ${fmt(hk.calls)} calls${hk.missed ? `, ${fmt(hk.missed)} miss` : ""}`
+      : "";
+    rows.push({
+      comp: `KV cache${v.kv_quant ? ` (${v.kv_quant})` : ""}`,
+      vram: v.kv_mapped_bytes > 0 ? fmtB(v.kv_mapped_bytes) : "–",
+      ram: r.ram_host_kv_bytes > 0 ? `${fmtB(r.ram_host_kv_bytes)} host${hkStat}` : "–",
+      disk: "–",
+      note: v.max_context ? `max ctx ${fmt(v.max_context)}` : "",
+    });
+  }
+  // 4. PLE / Engram (auto-hidden when model has no PLE)
+  if (r.ple_mode === "mmap" || r.ple_mode === "direct" || diskByKey.ple > 0) {
+    const pt = eng.ple_table;
+    let ramTxt = "–";
+    if (r.ple_mode === "mmap") ramTxt = "active pages in RSS · rest in Standby";
+    else if (r.ple_mode === "direct") ramTxt = "direct NVMe (minimal RAM)";
+    let noteTxt = "";
+    if (pt && pt.rows_asked > 0) {
+      const hitPct = ((100 * (pt.row_cache_hits || 0)) / pt.rows_asked).toFixed(1);
+      noteTxt = `${hitPct}% row hit · ${fmt(pt.ssd_reads || 0)} SSD reads${pt.collect_wait_ms ? ` · ${fmt(pt.collect_wait_ms, 1)} ms wait` : ""}`;
+    }
+    const diskBytes = diskByKey.ple || r.ram_ple_mapped_bytes || 0;
+    rows.push({comp: "PLE / Engram", vram: "–", ram: ramTxt, disk: diskBytes > 0 ? fmtB(diskBytes) : "–", note: noteTxt});
+  }
+  // 5. Vision (mmproj) (auto-hidden when no vision encoder configured)
+  if (diskByKey.mmproj > 0 || r.vision_alive) {
+    const onGpu = r.vision_device === "gpu";
+    const status = r.vision_alive ? (r.vision_rss_bytes ? `${fmtB(r.vision_rss_bytes)} active` : "active") : "standby (loads on image)";
+    rows.push({
+      comp: "Vision (mmproj)",
+      vram: onGpu ? status : "–",
+      ram: !onGpu ? status : "–",
+      disk: diskByKey.mmproj > 0 ? fmtB(diskByKey.mmproj) : "–",
+      note: onGpu && r.vision_elastic_mib ? `${fmt(r.vision_elastic_mib)} MiB elastic` : "",
+    });
+  }
+  // 6. Conversation cache (auto-hidden when unused)
+  if (r.conversation_cache_bytes > 0 || d.conv_cache_used_bytes > 0) {
+    const diskTxt = d.conv_cache_used_bytes > 0
+      ? `${fmtB(d.conv_cache_used_bytes)}${d.conv_cache_quota_bytes ? ` / ${fmtB(d.conv_cache_quota_bytes)}` : ""}`
+      : "–";
+    rows.push({
+      comp: "Conv cache",
+      vram: "–",
+      ram: r.conversation_cache_bytes > 0 ? fmtB(r.conversation_cache_bytes) : "0 B",
+      disk: diskTxt,
+      note: d.conv_cache_files ? `${fmt(d.conv_cache_files)} file${d.conv_cache_files === 1 ? "" : "s"}` : "",
+    });
+  }
+
+  const meta = [];
+  if (io && io.read_bytes_total != null) {
+    const rRate = io.read_bytes_per_s != null ? `${fmtB(io.read_bytes_per_s)}/s` : "–";
+    meta.push(`<span><strong>Engine disk read:</strong> ${safe(rRate)} (${safe(fmtB(io.read_bytes_total))} total)</span>`);
+  }
+  if (io && io.write_bytes_total != null && io.write_bytes_total > 0) {
+    const wRate = io.write_bytes_per_s != null ? `${fmtB(io.write_bytes_per_s)}/s` : "–";
+    meta.push(`<span><strong>Write:</strong> ${safe(wRate)} (${safe(fmtB(io.write_bytes_total))} total)</span>`);
+  }
+  if (r.standby_bytes != null && r.standby_bytes > 0) {
+    meta.push(`<span><strong>OS Standby:</strong> ${safe(fmtB(r.standby_bytes))} warm file cache</span>`);
+  }
+
+  if (!rows.length && !meta.length) {
+    el.hidden = true;
+    el.innerHTML = "";
+    return;
+  }
+  el.hidden = false;
+  const tbody = rows.map((rw) =>
+    `<tr><td class="comp">${safe(rw.comp)}</td>` +
+    `<td class="${rw.vram === "–" ? "empty" : ""}">${safe(rw.vram)}</td>` +
+    `<td class="${rw.ram === "–" ? "empty" : ""}">${safe(rw.ram)}</td>` +
+    `<td class="${rw.disk === "–" ? "empty" : ""}">${safe(rw.disk)}</td>` +
+    `<td class="muted">${safe(rw.note || "")}</td></tr>`
+  ).join("");
+  el.innerHTML = `<div class="mem-matrix__head"><span class="mem-matrix__title">Where everything lives</span>` +
+    (meta.length ? `<div class="mem-matrix__meta">${meta.join("")}</div>` : "") + `</div>` +
+    (rows.length ? `<div class="mem-matrix__wrap"><table class="mem-matrix__grid"><thead><tr><th>Component</th><th>GPU VRAM</th><th>System RAM</th><th>NVMe Disk</th><th>Live detail</th></tr></thead><tbody>${tbody}</tbody></table></div>` : "");
 }
 
 function renderSwap(hw) {

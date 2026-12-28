@@ -91,6 +91,115 @@ _conv_dir_cache_lock = threading.Lock()
 _conv_dir_cache: dict[str, tuple[float, dict]] = {}
 _proc_vram_lock = threading.Lock()
 _proc_vram_cache: dict[int, tuple[float, int | None]] = {}
+_ram_lists_lock = threading.Lock()
+_ram_lists_cache: tuple[float, dict] | None = None
+_proc_io_lock = threading.Lock()
+_proc_io_prev: dict[int, tuple[float, int, int]] = {}
+RAM_LISTS_TTL_S = 5.0
+
+
+def system_ram_standby_bytes(*, now: float | None = None) -> dict:
+    """Return OS standby file-cache, free-zero, and modified RAM bytes (cached 5s, never raises)."""
+    global _ram_lists_cache
+    ts = time.monotonic() if now is None else now
+    with _ram_lists_lock:
+        if _ram_lists_cache is not None and (ts - _ram_lists_cache[0]) < RAM_LISTS_TTL_S:
+            return _ram_lists_cache[1]
+
+    result: dict = {}
+    try:
+        if sys.platform == "win32":
+            cmd = [
+                "powershell", "-NoProfile", "-NonInteractive", "-Command",
+                "$s = (Get-Counter "
+                "'\\Memory\\Free & Zero Page List Bytes',"
+                "'\\Memory\\Standby Cache Core Bytes',"
+                "'\\Memory\\Standby Cache Normal Priority Bytes',"
+                "'\\Memory\\Standby Cache Reserve Bytes',"
+                "'\\Memory\\Modified Page List Bytes' "
+                "-ErrorAction SilentlyContinue).CounterSamples; "
+                "if ($s) { $s | ForEach-Object { $_.Path.Split('\\')[-1] + '=' + [int64]$_.CookedValue } }",
+            ]
+            out = subprocess.check_output(cmd, timeout=2.5, stderr=subprocess.DEVNULL, text=True)
+            vals: dict[str, int] = {}
+            for line in out.splitlines():
+                if "=" in line:
+                    k, v = line.split("=", 1)
+                    k = k.strip().lower()
+                    if v.strip().isdigit():
+                        vals[k] = int(v.strip())
+            if vals:
+                standby = (
+                    vals.get("standby cache core bytes", 0)
+                    + vals.get("standby cache normal priority bytes", 0)
+                    + vals.get("standby cache reserve bytes", 0)
+                )
+                result = {
+                    "standby_bytes": standby,
+                    "free_zero_bytes": vals.get("free & zero page list bytes"),
+                    "modified_bytes": vals.get("modified page list bytes"),
+                }
+        elif sys.platform.startswith("linux"):
+            meminfo: dict[str, int] = {}
+            with open("/proc/meminfo", "r", encoding="utf-8") as f:
+                for line in f:
+                    parts = line.split()
+                    if len(parts) >= 2 and parts[1].isdigit():
+                        meminfo[parts[0].rstrip(":")] = int(parts[1]) * 1024
+            if "MemFree" in meminfo:
+                standby = (
+                    meminfo.get("Cached", 0)
+                    + meminfo.get("Buffers", 0)
+                    + meminfo.get("SReclaimable", 0)
+                )
+                result = {
+                    "standby_bytes": standby,
+                    "free_zero_bytes": meminfo.get("MemFree"),
+                    "modified_bytes": meminfo.get("Dirty"),
+                }
+    except Exception:
+        result = {}
+
+    with _ram_lists_lock:
+        _ram_lists_cache = (ts, result)
+    return result
+
+
+def engine_io_snapshot(proc, *, now: float | None = None) -> dict:
+    """Return engine process disk read/write totals and live byte/s rates via psutil (never raises)."""
+    pid = getattr(proc, "pid", None)
+    if not isinstance(pid, int) or pid <= 0:
+        return {}
+    ts = time.monotonic() if now is None else now
+    try:
+        import psutil  # type: ignore
+        c = psutil.Process(pid).io_counters()
+        rb = int(getattr(c, "read_bytes", 0))
+        wb = int(getattr(c, "write_bytes", 0))
+    except Exception:
+        return {}
+
+    read_bps = None
+    write_bps = None
+    with _proc_io_lock:
+        prev = _proc_io_prev.get(pid)
+        _proc_io_prev[pid] = (ts, rb, wb)
+        if len(_proc_io_prev) > 8:
+            _proc_io_prev.clear()
+            _proc_io_prev[pid] = (ts, rb, wb)
+        if prev is not None:
+            dt = ts - prev[0]
+            if dt >= 0.2:
+                if rb >= prev[1]:
+                    read_bps = int((rb - prev[1]) / dt)
+                if wb >= prev[2]:
+                    write_bps = int((wb - prev[2]) / dt)
+    return {
+        "read_bytes_total": rb,
+        "write_bytes_total": wb,
+        "read_bytes_per_s": read_bps,
+        "write_bytes_per_s": write_bps,
+    }
 
 
 def engine_process_vram_bytes(pid: int | None, *, now: float | None = None) -> int | None:
@@ -711,6 +820,9 @@ def build_breakdown(*, engine_info: dict | None, hardware: dict | None,
     if ram_ple_mapped_bytes is None and ple_mode == "mmap" and ple_disk_bytes:
         ram_ple_mapped_bytes = ple_disk_bytes
 
+    ram_lists = system_ram_standby_bytes()
+    eng_io = engine_io_snapshot(getattr(engine_obj, "proc", None)) if engine_obj is not None else {}
+
     return {
         "vram": {
             "gpu_used_bytes": gpu_used,
@@ -769,8 +881,12 @@ def build_breakdown(*, engine_info: dict | None, hardware: dict | None,
             "vision_mmproj_disk_bytes": vision_mmproj_disk_bytes,
             "conversation_cache_bytes": cc_bytes,
             "conversation_cache_budget_bytes": cc_budget_mib * MIB if cc_budget_mib is not None else None,
+            "standby_bytes": ram_lists.get("standby_bytes"),
+            "free_zero_bytes": ram_lists.get("free_zero_bytes"),
+            "modified_bytes": ram_lists.get("modified_bytes"),
             "ple_mode": ple_mode,
         },
+        "io": eng_io or None,
         "experts": {
             "vram": experts_vram,
             "total": experts_total,
