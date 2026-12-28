@@ -99,17 +99,8 @@ _proc_io_lock = threading.Lock()
 _proc_io_prev: dict[int, tuple[float, int, int, int, int]] = {}
 _session_io = {
     "last_pid": None,
-    "banked_read_bytes": 0,
-    "banked_write_bytes": 0,
-    "banked_read_ops": 0,
-    "banked_write_ops": 0,
-    "last_read_bytes": 0,
-    "last_write_bytes": 0,
-    "last_read_ops": 0,
-    "last_write_ops": 0,
     "peak_read_bps": 0,
     "peak_write_bps": 0,
-    "restarts": 0,
 }
 RAM_LISTS_TTL_S = 5.0
 
@@ -120,17 +111,8 @@ def reset_io_session() -> None:
         _proc_io_prev.clear()
         _session_io.update({
             "last_pid": None,
-            "banked_read_bytes": 0,
-            "banked_write_bytes": 0,
-            "banked_read_ops": 0,
-            "banked_write_ops": 0,
-            "last_read_bytes": 0,
-            "last_write_bytes": 0,
-            "last_read_ops": 0,
-            "last_write_ops": 0,
             "peak_read_bps": 0,
             "peak_write_bps": 0,
-            "restarts": 0,
         })
 
 
@@ -222,7 +204,7 @@ def system_ram_standby_bytes(*, now: float | None = None, blocking: bool = False
 
 
 def engine_io_snapshot(proc, *, now: float | None = None) -> dict:
-    """Return engine process & whole-session disk I/O totals, rates, peak, IOPS, and avg read size (never raises)."""
+    """Return current engine-session disk I/O totals, rates, peak, IOPS, and avg read size (resets on restart)."""
     pid = getattr(proc, "pid", None)
     if not isinstance(pid, int) or pid <= 0:
         return {}
@@ -243,25 +225,15 @@ def engine_io_snapshot(proc, *, now: float | None = None) -> dict:
     write_iops = None
     avg_read_kb = None
     with _proc_io_lock:
-        # Bank previous PID's totals whenever strata-poly restarts under a new PID.
-        last_pid = _session_io["last_pid"]
-        if last_pid is not None and last_pid != pid:
-            _session_io["banked_read_bytes"] += _session_io["last_read_bytes"]
-            _session_io["banked_write_bytes"] += _session_io["last_write_bytes"]
-            _session_io["banked_read_ops"] += _session_io["last_read_ops"]
-            _session_io["banked_write_ops"] += _session_io["last_write_ops"]
-            _session_io["restarts"] += 1
-        _session_io["last_pid"] = pid
-        _session_io["last_read_bytes"] = max(rb, _session_io["last_read_bytes"] if last_pid == pid else 0)
-        _session_io["last_write_bytes"] = max(wb, _session_io["last_write_bytes"] if last_pid == pid else 0)
-        _session_io["last_read_ops"] = max(rc, _session_io["last_read_ops"] if last_pid == pid else 0)
-        _session_io["last_write_ops"] = max(wc, _session_io["last_write_ops"] if last_pid == pid else 0)
+        # Each engine PID is one session: reset to a blank slate on restart.
+        if _session_io["last_pid"] != pid:
+            _proc_io_prev.clear()
+            _session_io["last_pid"] = pid
+            _session_io["peak_read_bps"] = 0
+            _session_io["peak_write_bps"] = 0
 
         prev = _proc_io_prev.get(pid)
         _proc_io_prev[pid] = (ts, rb, wb, rc, wc)
-        if len(_proc_io_prev) > 8:
-            _proc_io_prev.clear()
-            _proc_io_prev[pid] = (ts, rb, wb, rc, wc)
         if prev is not None:
             dt = ts - prev[0]
             if dt >= 0.2:
@@ -284,17 +256,14 @@ def engine_io_snapshot(proc, *, now: float | None = None) -> dict:
                 if drb > 0 and drc > 0:
                     avg_read_kb = round((drb / drc) / 1024.0, 1)
 
-        sess_rb = _session_io["banked_read_bytes"] + rb
-        sess_wb = _session_io["banked_write_bytes"] + wb
-        sess_rc = _session_io["banked_read_ops"] + rc
-        sess_wc = _session_io["banked_write_ops"] + wc
         peak_rb = _session_io["peak_read_bps"]
         peak_wb = _session_io["peak_write_bps"]
-        restarts = _session_io["restarts"]
 
     return {
         "read_bytes_total": rb,
         "write_bytes_total": wb,
+        "read_ops_total": rc,
+        "write_ops_total": wc,
         "read_bytes_per_s": read_bps,
         "write_bytes_per_s": write_bps,
         "peak_read_bytes_per_s": peak_rb or None,
@@ -302,11 +271,6 @@ def engine_io_snapshot(proc, *, now: float | None = None) -> dict:
         "read_iops": read_iops,
         "write_iops": write_iops,
         "avg_read_kb": avg_read_kb,
-        "session_read_bytes_total": sess_rb,
-        "session_write_bytes_total": sess_wb,
-        "session_read_ops_total": sess_rc,
-        "session_write_ops_total": sess_wc,
-        "engine_restarts": restarts,
     }
 
 

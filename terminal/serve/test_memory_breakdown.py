@@ -434,7 +434,6 @@ console.log(JSON.stringify({{ tiers: els["mem-tiers"].innerHTML, exp: els["mem-e
             self._rb, self._wb, self._rc, self._wc = 100 * MIB, 10 * MIB, 100, 10
             s1 = memory_breakdown.engine_io_snapshot(_FakeProcObj(99991), now=100.0)
             self.assertEqual(s1["read_bytes_total"], 100 * MIB)
-            self.assertEqual(s1["session_read_bytes_total"], 100 * MIB)
             self.assertIsNone(s1["read_bytes_per_s"])
             self._rb, self._wb, self._rc, self._wc = 110 * MIB, 12 * MIB, 356, 12
             s2 = memory_breakdown.engine_io_snapshot(_FakeProcObj(99991), now=102.0)
@@ -443,14 +442,14 @@ console.log(JSON.stringify({{ tiers: els["mem-tiers"].innerHTML, exp: els["mem-e
             self.assertEqual(s2["write_bytes_per_s"], 1 * MIB)
             self.assertEqual(s2["read_iops"], 128.0)
             self.assertEqual(s2["avg_read_kb"], 40.0)
-            # Simulate engine restart with a new PID — session total banks old PID totals.
+            # Engine restart (new PID) starts a fresh blank-slate session.
             self._rb, self._wb, self._rc, self._wc = 20 * MIB, 1 * MIB, 50, 2
             s3 = memory_breakdown.engine_io_snapshot(_FakeProcObj(99992), now=105.0)
             self.assertEqual(s3["read_bytes_total"], 20 * MIB)
-            self.assertEqual(s3["session_read_bytes_total"], 130 * MIB)
-            self.assertEqual(s3["session_write_bytes_total"], 13 * MIB)
-            self.assertEqual(s3["engine_restarts"], 1)
-            self.assertEqual(s3["peak_read_bytes_per_s"], 5 * MIB)
+            self.assertEqual(s3["write_bytes_total"], 1 * MIB)
+            self.assertIsNone(s3["read_bytes_per_s"])
+            self.assertIsNone(s3["peak_read_bytes_per_s"])
+            self.assertIsNone(s3["peak_write_bytes_per_s"])
         finally:
             memory_breakdown.reset_io_session()
             if orig_psutil is None:
